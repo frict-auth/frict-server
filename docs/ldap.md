@@ -128,14 +128,30 @@ ldap_default_bind_dn = cn=ldap-svc,ou=users,<base DN>
 ldap_opt_timeout = 90
 ```
 
-`/etc/sssd/conf.d/bind-password.conf`, root 0600:
+`/etc/sssd/conf.d/bind-password.conf`, root 0600, holds the `ldap-svc`
+password. SSSD only reads its config files when they are owned by root with
+mode 0600; with any other owner or mode the client has no bind password and
+`id <user>` says `no such user`. This block creates the file with the right
+owner and mode before the password is written, then checks and restarts SSSD:
 
-```ini
-[domain/authentik]
-ldap_default_authtok = <ldap-svc password>
+```bash
+(
+set -e
+read -rsp 'ldap-svc password: ' pw && echo
+[ -n "$pw" ]
+sudo install -d -m 0711 -o root -g root /etc/sssd/conf.d
+sudo install -m 0600 -o root -g root /dev/null /etc/sssd/conf.d/bind-password.conf
+printf '[domain/authentik]\nldap_default_authtok = %s\n' "$pw" | sudo tee /etc/sssd/conf.d/bind-password.conf >/dev/null
+sudo chown root:root /etc/sssd/sssd.conf
+sudo chmod 0600 /etc/sssd/sssd.conf
+sudo sssctl config-check
+sudo systemctl restart sssd
+sudo sss_cache -E
+ls -l /etc/sssd/sssd.conf /etc/sssd/conf.d/bind-password.conf
+)
 ```
 
-Then `sudo systemctl restart sssd`.
+Both files should list as `-rw------- root root`.
 
 | Setting | Why |
 |---|---|
