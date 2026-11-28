@@ -6,7 +6,7 @@ Greek chain of fire-beacon towers that relayed signals across the land.
 GitHub org `frict-auth`: `frict-server`, `frict-android`, later `frict-ios`.
 Domain `frict.app`; Android application ID `app.frict.android`.
 
-Plan v1 — 2026-10-30. Status: M0–M3 done; M5 in progress.
+Plan v1 — 2026-10-30. Status: M0–M3 and M5 done.
 
 ---
 
@@ -445,15 +445,16 @@ updates, its user can't sign in with Frict.
 Authentik's LDAP outpost, with a Frict push in the bind flow
 (`docs/ldap.md`).
 
-Status: **in progress.** The design is proven in e2e (`e2e/ldap_test.go`):
+Status: **done.** On 2026-11-28 a laptop logged in through SSSD → LDAPS →
+`ldap-bind` → Frict push in prod; a browser running `ldap-bind` is refused
+(Require Outpost), and port 636 is reachable on the tailnet only. The design
+is proven in e2e (`e2e/ldap_test.go`):
 one provider and one bind flow whose validation stage denies users without
 a device, a negated user binding that lets only the `ldap-svc` service
 account bind with its password alone, the outpost on `http://server:9000`,
 LDAPS, and `ldap-svc` denied on the browser flow. An enrolled user's bind
 and a PAM login through the tuned SSSD wait for one push; approve logs in,
-deny fails. Left: the deployment server side (outpost service, `tailscale
-cert`, hetzner-setup), the Authentik admin steps, and a real login from the
-first client.
+deny fails.
 
 **M6 — iOS.** Deferred. Needs Apple Developer Program, APNs key, and macOS CI
 (free on public repos).
@@ -530,7 +531,7 @@ issue → PR.
 - ~~Upgrade prod Authentik to 2026.8.5~~ (done).
 
 **Before M5**
-- Prod Authentik: the objects in `docs/ldap.md`, in its order.
+- ~~Prod Authentik: the objects in `docs/ldap.md`, in its order~~ (done).
 
 **Before M6**
 - Apple Developer Program ($99/yr), APNs `.p8` key uploaded to Firebase.
