@@ -491,6 +491,23 @@ func TestSSSDTunedFailsWhenPushDenied(t *testing.T) {
 	}
 }
 
+// TestSSSDNamesPrimaryGroup: Authentik puts each user's primary group
+// (gid = uid) under ou=virtual-groups, so SSSD must search groups from the
+// base DN for that gid to have a name.
+func TestSSSDNamesPrimaryGroup(t *testing.T) {
+	const user = "ldap-alice"
+	requireNSS(t, sssdTuned, user)
+	gid := inContainer(sssdTuned, "", "id", "-g", user)
+	if gid.exit != 0 {
+		t.Fatalf("id -g %s: exit %d\n%s", user, gid.exit, gid.out)
+	}
+	r := inContainer(sssdTuned, "", "getent", "group", strings.TrimSpace(gid.out))
+	t.Logf("getent group %s: exit %d\n%s", strings.TrimSpace(gid.out), r.exit, r.out)
+	if r.exit != 0 || !strings.HasPrefix(r.out, user+":") {
+		t.Fatalf("%s's primary group %s has no name via SSSD: exit %d\n%s", user, strings.TrimSpace(gid.out), r.exit, r.out)
+	}
+}
+
 // allPushesSince counts every challenge frict-server created since t.
 func allPushesSince(t *testing.T, since time.Time) int {
 	t.Helper()
