@@ -1,4 +1,4 @@
-name: frict-m0
+name: frict-e2e
 
 x-authentik: &authentik
   image: ghcr.io/goauthentik/server:2026.8.6@sha256:da89d8338a3b1889800eb033fd61f8d43f7aa9a1c5a042cb5e03d891b1f0c56c
@@ -96,13 +96,13 @@ services:
   # default timeouts, one with the tuned reference config.
   sssd-default:
     build: sssd
-    image: frict-m0-sssd
+    image: frict-e2e-sssd
     volumes:
       - ./secrets:/secrets:ro
       - ./sssd/sssd-defaults.conf:/frict/sssd.conf:ro
 
   sssd-tuned:
-    image: frict-m0-sssd
+    image: frict-e2e-sssd
     pull_policy: never
     volumes:
       - ./secrets:/secrets:ro
@@ -112,4 +112,4 @@ services:
   # contents.
   zbar:
     build: zbar
-    image: frict-m0-zbar
+    image: frict-e2e-zbar
