@@ -13,7 +13,7 @@ import (
 )
 
 // Security events, one log line each with message "security"
-// (docs/PLAN.md "Security log"). The names and reason codes are an
+// (docs/design.md "Security log"). The names and reason codes are an
 // interface: alerting matches on them.
 const (
 	evDuoSignature    = "duo_signature_rejected"

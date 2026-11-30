@@ -27,7 +27,7 @@
 // the keys in TEE or StrongBox. "emulator" accepts any root and software keys
 // and skips validity and revocation, for emulators in e2e tests only.
 //
-// Durations are Go durations in whole seconds. docs/PLAN.md Safeguards
+// Durations are Go durations in whole seconds. docs/design.md Safeguards
 // gives the reason for each default.
 //
 // A phone below FRICT_MIN_APP_VERSION, or sending no version, is answered
@@ -73,7 +73,7 @@ const (
 	defaultChallengeTTL = 60 * time.Second
 	minChallengeTTL     = 60 * time.Second
 	// maxChallengeTTL stays well inside the ~213 s after which Authentik
-	// answers the login with HTTP 408 (docs/m0-findings.md (c′)).
+	// answers the login with HTTP 408 (docs/design.md Timing limits).
 	maxChallengeTTL = 120 * time.Second
 
 	// minRetention is the least time a finished login record is kept.

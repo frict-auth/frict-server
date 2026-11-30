@@ -1,6 +1,6 @@
 # Device protocol
 
-The API between the Frict app and `frict-server`, as M1 needs it. Authentik
+The API between the Frict app and `frict-server`. Authentik
 never sees it; it speaks Duo's Auth API on `/auth/v2/*`.
 
 ## Choice: a small custom signature, not RFC 9421 or WebAuthn
@@ -32,8 +32,8 @@ Each device holds two non-exportable P-256 keys in StrongBox/TEE:
 | `device_key` | none | enroll, challenge fetch, poll, FID update, removal |
 | `approval_key` | biometric on every use | answers only |
 
-Two keys because PLAN requires a biometric on every use of the approval
-key, and FID updates and polls run in the background with no user present.
+Two keys because the approval key needs a biometric on every use, and FID
+updates and polls run in the background with no user present.
 Fetching a challenge's details also must not cost a fingerprint before the
 user has seen what they are approving. Only an answer needs the user.
 
@@ -223,7 +223,7 @@ The app reads `host`, `user_id` and `code` from the activation link, sends
 |---|---|
 | `activation_code` | Proves the device scanned this user's QR. Single use; it expires with Duo's `valid_secs`. |
 | `device_key`, `approval_key` | See Keys. |
-| `attestation` | Each key's Android Keystore attestation chain, leaf first, as base64url DER, stored as sent. Each key is generated with the activation code as its attestation challenge, binding the chain to this enrollment. The server verifies both chains before spending the code (PLAN M4). |
+| `attestation` | Each key's Android Keystore attestation chain, leaf first, as base64url DER, stored as sent. Each key is generated with the activation code as its attestation challenge, binding the chain to this enrollment. The server verifies both chains before spending the code ([design.md](design.md#enrollment)). |
 | `fid` | Where to push. |
 
 The user is the one `/auth/v2/enroll` issued this activation code for; the
@@ -280,13 +280,13 @@ own (duo.com/docs/authapi, `/auth` status values):
 A device whose last seen app version is below `FRICT_MIN_APP_VERSION` gets
 no push: `/auth` denies at once, before the safeguards, and logs
 `push refused` with `lock=outdated`. Authentik shows the user only "Duo
-denied access"; the `status_msg` is in its `login_failed` event. Devices
-enrolled before the server stored versions have last seen version `0` until
-their next request. The app sends a request at every start, so opening the
-updated app is enough.
+denied access"; the `status_msg` is in its `login_failed` event. A device
+that has sent no version has last seen version `0` until its next request.
+The app sends a request at every start, so opening the updated app is
+enough.
 
-A safeguard (PLAN Safeguards) can refuse `/auth` before any challenge
-exists: it answers at once with `locked_out`, which Duo documents as "The
+A safeguard ([design.md](design.md#safeguards)) can refuse `/auth` before
+any challenge exists: it answers at once with `locked_out`, which Duo documents as "The
 user has been disabled due to authentication failures" with result `deny`
 (duo.com/docs/authapi, `/auth` response formats). In the order checked:
 
@@ -333,7 +333,7 @@ how many seconds to wait before polling again (server-set, as in CIBA).
 | Field | Values |
 |---|---|
 | `decision` | `approve` or `deny` |
-| `reason` | Required with `deny`, absent with `approve`: `not_me` ("I didn't start this": Authentik gets Duo's `fraud`, and enough of them pause pushes, see PLAN Safeguards) or `cancel`. |
+| `reason` | Required with `deny`, absent with `approve`: `not_me` ("I didn't start this": Authentik gets Duo's `fraud`, and enough of them pause pushes, see [design.md](design.md#safeguards)) or `cancel`. |
 
 Any other combination, including `deny` with no `reason`, is `400`.
 `200 {}` on success; `409` if the challenge was already answered or has
@@ -344,8 +344,8 @@ user. Only the first answer counts.
 
 Request `{"fid": "…"}`, a non-empty string. `200 {}`; pushes go to this FID
 from then on. A dead FID reported by FCM clears only the stored FID, never
-the enrollment (PLAN Domain lessons): the device keeps polling and answering,
-and gets pushes again once it sends a FID.
+the enrollment: the device keeps polling and answering, and gets pushes
+again once it sends a FID.
 
 ### `remove` (signed with `device_key`)
 
