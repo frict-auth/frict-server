@@ -172,6 +172,8 @@ To turn push on, uncomment and set both:
 and save the FCM sender key as that file, `65532:65532`, mode 0400:
 `sudo install -o 65532 -g 65532 -m 0400 fcm-sa.json /srv/frict/secrets/`.
 
+To check delivery to a phone, send a [test push](test-push.md).
+
 ### 4. Package visibility
 
 The deployment server pulls without credentials, which GHCR allows for public
