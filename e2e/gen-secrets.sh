@@ -10,7 +10,7 @@ mkdir -p "$dir"
 cd "$dir"
 
 openssl ecparam -name prime256v1 -genkey -noout -out ca.key
-openssl req -x509 -new -key ca.key -sha256 -days 2 -subj "/CN=Frict M0 throwaway test CA" \
+openssl req -x509 -new -key ca.key -sha256 -days 2 -subj "/CN=Frict e2e throwaway test CA" \
   -addext "basicConstraints=critical,CA:TRUE" \
   -addext "keyUsage=critical,keyCertSign,cRLSign" \
   -out ca.pem

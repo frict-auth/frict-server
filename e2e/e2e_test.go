@@ -88,14 +88,14 @@ func setup() error {
 		return err
 	}
 	env.suffix = fmt.Sprintf("%d", time.Now().Unix())
-	env.flowSlug = "frict-m0-" + env.suffix
+	env.flowSlug = "frict-e2e-" + env.suffix
 	env.userPass = "pw-" + env.suffix + "-not-secret"
 
 	if err := waitForAPI(3 * time.Minute); err != nil {
 		return err
 	}
 
-	name := func(s string) string { return "frict-m0-" + s + "-" + env.suffix }
+	name := func(s string) string { return "frict-e2e-" + s + "-" + env.suffix }
 	stage := func(kind string, body map[string]any) (string, error) {
 		var out struct{ PK string }
 		err := admin("POST", "/api/v3/stages/"+kind+"/", body, &out)
@@ -133,7 +133,7 @@ func setup() error {
 
 	var flow struct{ PK string }
 	if err := admin("POST", "/api/v3/flows/instances/", map[string]any{
-		"name": name("flow"), "slug": env.flowSlug, "title": "Frict M0", "designation": "authentication",
+		"name": name("flow"), "slug": env.flowSlug, "title": "Frict e2e", "designation": "authentication",
 	}, &flow); err != nil {
 		return err
 	}
