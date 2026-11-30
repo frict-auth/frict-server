@@ -190,4 +190,4 @@ upgrade.
 | FCM carries random IDs only | The push provider learns nothing about the login |
 | Custom device signature, not RFC 9421 or WebAuthn | Neither platform ships the parsers; see [device-protocol.md](device-protocol.md) |
 | Strict attestation by default | A software key or a repackaged app can't enroll |
-| SQLite, Go standard library plus `golang.org/x/oauth2` and `github.com/boombuler/barcode` (QR) | One file to back up; few dependencies |
+| SQLite (`modernc.org/sqlite`), Go standard library plus `golang.org/x/oauth2` and `github.com/boombuler/barcode` (QR) | One file to back up; few dependencies |
