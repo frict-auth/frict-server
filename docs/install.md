@@ -125,9 +125,9 @@ Expect `OK: ghcr.io/frict-auth/frict-server@sha256:… is running and healthy.`
 ### GitHub deploys (workstation)
 
 `.github/workflows/deploy.yml` runs on pushes to `main` that change the
-image inputs (`Dockerfile`, `go.mod`/`go.sum`, `cmd/`, `internal/`); for
-anything else, run it from Actions → deploy → Run workflow. It publishes
-the image, waits for the approver, then sends the digest over SSH to
+image inputs (`Dockerfile`, `go.mod`/`go.sum`, `cmd/`, `internal/`);
+changes under `deploy/` ship by re-running the installer. It publishes the
+image, waits for the approver, then sends the digest over SSH to
 `frict-deploy`. Set up `production` before it first runs; GitHub creates
 a missing environment unprotected. A fork uses its repository wherever
 blocks name `frict-auth/frict-server`, and its package in `IMAGE`
