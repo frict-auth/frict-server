@@ -8,9 +8,10 @@ Messaging wakes the phone, carrying only random IDs.
 
 frict-server speaks Duo's Auth API, so Authentik's built-in Duo stages point
 at it instead of at Duo; Authentik itself is unchanged. Phones enroll by
-scanning the QR code Authentik's Duo setup stage shows, and Linux logins
-through Authentik's LDAP outpost and SSSD wait for the same push. The name
-comes from the Greek φρυκτός (*phryktós*), a signal fire or beacon.
+scanning the QR code Authentik's Duo setup stage shows, and Linux password
+logins (console, SSH and sudo) through Authentik's LDAP outpost and SSSD wait
+for the same push. The name comes from the Greek φρυκτός (*phryktós*), a
+signal fire or beacon.
 
 Frict is approve-only: Authentik's Duo stage can't show a number to match, so
 Frict caps and pauses pushes instead of preventing push fatigue. Android
