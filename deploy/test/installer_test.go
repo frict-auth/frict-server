@@ -11,11 +11,11 @@ import (
 	"testing"
 )
 
-// TestInstallerCurrent holds deploy/install.sh and the hashes docs/deploy.md
+// TestInstallerCurrent holds deploy/install.sh and the hashes docs/install.md
 // checks it with to what deploy/make-install.sh makes of deploy/.
 func TestInstallerCurrent(t *testing.T) {
 	tree := t.TempDir()
-	for _, f := range []string{"deploy/make-install.sh", "deploy/setup.sh", "deploy/frict-deploy", "deploy/sudoers", "deploy/compose.yaml", "deploy/frict.env.example", "deploy/install.sh", "docs/deploy.md"} {
+	for _, f := range []string{"deploy/make-install.sh", "deploy/setup.sh", "deploy/frict-deploy", "deploy/sudoers", "deploy/compose.yaml", "deploy/frict.env.example", "deploy/install.sh", "docs/install.md"} {
 		src, err := os.ReadFile(filepath.Join("../..", f))
 		if err != nil {
 			t.Fatal(err)
@@ -28,7 +28,7 @@ func TestInstallerCurrent(t *testing.T) {
 		}
 	}
 	must(t, "", nil, filepath.Join(tree, "deploy/make-install.sh"))
-	for _, f := range []string{"deploy/install.sh", "docs/deploy.md"} {
+	for _, f := range []string{"deploy/install.sh", "docs/install.md"} {
 		want, err := os.ReadFile(filepath.Join(tree, f))
 		if err != nil {
 			t.Fatal(err)
@@ -43,10 +43,10 @@ func TestInstallerCurrent(t *testing.T) {
 	}
 	src, blob := installer(t)
 	sum := sha256.Sum256(src)
-	doc := docBlock(t, installerBlock)
+	doc := docBlock(t, installDoc, installerBlock)
 	for _, want := range []string{"/git/blobs/" + blob + "\n", "\necho '" + hex.EncodeToString(sum[:]) + "  install.sh' | sha256sum --check --strict\n"} {
 		if !strings.Contains(doc, want) {
-			t.Errorf("docs/deploy.md's installer block lacks %q", want)
+			t.Errorf("docs/install.md's installer block lacks %q", want)
 		}
 	}
 }

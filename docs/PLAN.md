@@ -121,7 +121,7 @@ an answer (alerts, who must use MFA, flows) is the Authentik admin's job.
 - **Alerting is Authentik's.** Its `login_failed` event records
   `duo_response.status` `fraud` for "I didn't start this" and `deny` for
   "cancel" (`e2e/login_test.go`). A notification rule bound to the expression
-  policy in `docs/authentik.md` alerts on fraud only. Measured on Authentik 2026.8.6: one notification per fraud answer, none
+  policy in `docs/operations.md` alerts on fraud only. Measured on Authentik 2026.8.6: one notification per fraud answer, none
   for deny, timeout, wrong password, `locked_out` or approve. Don't alert on
   `locked_out`: Authentik's login page resubmits by itself, dozens of times
   a minute while a pause lasts.
@@ -258,7 +258,7 @@ Carried over from chat-relay / chat-android.
   - A merge to frict-server's `main` that changes what the image is built from
     publishes the image. Deploying it waits for the approver in the GitHub
     environment `production`; agents have Write, so they can neither
-    approve nor configure it (`docs/deploy.md`).
+    approve nor configure it (`docs/install.md`).
 - Changes to **prod Authentik** stay manual, by the Authentik administrator.
 - **The bar for blocking a PR is set at dispatch**, in the review brief, not
   discovered in round 6 (lesson from chat-android #3).
@@ -321,7 +321,7 @@ Carried over from chat-relay / chat-android.
   the approver, and hands exactly that digest to `frict-deploy` on the
   deployment server over an SSH key that can run nothing else. `frict-deploy` backs up
   the database, checks the running digest and `/healthz`, and goes back to the
-  previous digest if either fails (`docs/deploy.md`). The `duo_client` check runs
+  previous digest if either fails (`docs/operations.md`). The `duo_client` check runs
   on the deployment server from a timer (appendix).
 
 ---
@@ -525,7 +525,7 @@ issue → PR.
   deployment server (appendix).
 - `data/` and `secrets/` on the deployment server, owned by uid 65532.
 - The `production` environment, its secrets, and the deploy key
-  (`docs/deploy.md`).
+  (`docs/install.md`).
 - Prod Authentik: Duo setup stage, used through
   `default-authentication-mfa-validation`.
 - ~~Upgrade prod Authentik to 2026.8.5~~ (done).
@@ -588,7 +588,7 @@ host.
 - Authentik server and worker: the host's system CA bundle mounted over
   `duo_client`'s `ca_certs.pem` (appendix).
 - `/srv/frict/{data,secrets}` owned by uid 65532; FCM key at
-  `secrets/fcm-sa.json`, mode 0400. `docs/deploy.md` sets these up.
+  `secrets/fcm-sa.json`, mode 0400. `docs/install.md` sets these up.
 - Deploy check: `scripts/duo-tls-check.sh` against `https://api.frict.app`
   in the Authentik server and worker (appendix).
 
@@ -609,7 +609,7 @@ since been deleted; M5 creates a fresh one. An old experiment
      Duo Admin API)
 2. **Validation:** Authentik's `default-authentication-mfa-validation`
    stage, on the operator's own account.
-3. Alerting and configuration-error emails: `docs/authentik.md`.
+3. Alerting and configuration-error emails: `docs/operations.md`.
 
 **M5 — LDAP.**
 1. Deployment server: the outpost service and LDAPS certificate

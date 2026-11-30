@@ -1,6 +1,7 @@
 # frict-server
 
-The Frict server: self-hosted push 2FA for Authentik. Plan and protocol:
+The Frict server: self-hosted push 2FA for Authentik. To run it:
+[docs/install.md](docs/install.md). Plan and protocol:
 `docs/PLAN.md`, `docs/device-protocol.md`. The approver app is
 [frict-android](https://github.com/frict-auth/frict-android).
 

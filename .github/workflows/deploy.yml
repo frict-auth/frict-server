@@ -88,7 +88,7 @@ jobs:
           set -euo pipefail
           for name in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DIGEST; do
             if [ -z "${!name}" ]; then
-              echo "::error::$name is empty. DEPLOY_HOST is a variable and the other DEPLOY_* are secrets of the production environment (docs/deploy.md)."; exit 1
+              echo "::error::$name is empty. DEPLOY_HOST is a variable and the other DEPLOY_* are secrets of the production environment (docs/install.md)."; exit 1
             fi
           done
           umask 077

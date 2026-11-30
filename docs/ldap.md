@@ -84,7 +84,8 @@ table.
 6. **Certificate** for the outpost's hostname, e.g. `ldap.example.org`,
    from a CA the clients already trust. Let's Encrypt's DNS-01 challenge
    issues one for a name that resolves only privately (per Let's Encrypt
-   docs, untested). Add it under System → Certificates with its key.
+   docs, untested). Add it with its key: System → Certificates →
+   **Import Existing Certificate-Key Pair**.
 7. **Provider.** Applications → Providers → Create → LDAP Provider `ldap`:
    bind flow `ldap-bind`, unbind flow `default-invalidation-flow`, base DN,
    certificate and TLS server name the outpost's hostname, bind mode and
@@ -192,10 +193,12 @@ ls -l /etc/sssd/sssd.conf /etc/sssd/conf.d/bind-password.conf
 
 `sssctl config-check` must report `Used configuration snippet files: 1`;
 otherwise it fails and the block stops before the restart. Both files list
-as `-rw------- root root`. With any other owner or mode, SSSD 2.9 (Ubuntu
-24.04) skips the snippet and logs `did not pass access check. Skipping.`:
-with no bind password the domain goes offline after an anonymous rootDSE
-read, and `id` says `no such user`. SSSD 2.12 (Ubuntu 26.04) doesn't start
+as `-rw------- root root` on SSSD 2.9 (Ubuntu 24.04). On SSSD 2.12 (Ubuntu
+26.04) they list as `-rw-r----- root sssd`: its systemd unit re-owns
+`/etc/sssd` before every start. With other owners or modes, SSSD 2.9 skips
+the snippet and logs `did not pass access check. Skipping.`: with no bind
+password the domain goes offline after an anonymous rootDSE read, and `id`
+says `no such user`. SSSD 2.12 doesn't start
 (`File ownership and permissions check failed`).
 
 | Setting | Why |

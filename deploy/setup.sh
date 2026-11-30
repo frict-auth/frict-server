@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sets the deployment server up, or upgrades it, from the files beside this
-# script. deploy/install.sh carries them; docs/deploy.md runs it.
+# script. deploy/install.sh carries them; docs/install.md runs it.
 #
 # Usage: setup.sh API_HOSTNAME [PUBLIC_KEY]
 # API_HOSTNAME is the hostname typed into Authentik's Duo stage. PUBLIC_KEY, one
@@ -58,7 +58,7 @@ secret=$dir/secrets/duo-client-secret
 
 echo "Installed $user and $dir."
 if [[ ! -s $home/.ssh/authorized_keys ]]; then
-  echo "No deploy key: run this again with the public key line (docs/deploy.md)."
+  echo "No deploy key: run this again with the public key line (docs/install.md)."
 fi
 cat <<MSG
 
