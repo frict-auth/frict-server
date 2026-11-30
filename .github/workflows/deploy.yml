@@ -82,12 +82,13 @@ jobs:
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           DIGEST: ${{ needs.build.outputs.digest }}
         run: |
           set -euo pipefail
-          for name in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DIGEST; do
+          for name in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DIGEST; do
             if [ -z "${!name}" ]; then
-              echo "::error::$name is empty. DEPLOY_* are secrets of the production environment (docs/deploy.md)."; exit 1
+              echo "::error::$name is empty. DEPLOY_HOST is a variable and the other DEPLOY_* are secrets of the production environment (docs/deploy.md)."; exit 1
             fi
           done
           umask 077
@@ -98,4 +99,4 @@ jobs:
           ssh -T -F /dev/null -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             -o ConnectTimeout=30 -o ServerAliveInterval=15 \
-            frict-deploy@api.frict.app "$DIGEST"
+            "frict-deploy@$DEPLOY_HOST" "$DIGEST"

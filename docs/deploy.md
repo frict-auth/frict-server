@@ -14,6 +14,21 @@ older than the deployed one, backs up `data/`, starts the new version, and goes
 back to the previous one if the new one isn't healthy. To go back on purpose,
 revert on `main`.
 
+To deploy by hand, on the deployment server, with `digest` set to the image's digest:
+
+```bash
+(
+set -e
+digest='<sha256:digest>'
+sudo /usr/local/bin/frict-deploy "$digest"
+)
+```
+
+It runs the same checks, backup, health check, rollback and pruning as the
+workflow. The build job's summary shows each image's digest;
+`docker buildx imagetools inspect ghcr.io/frict-auth/frict-server:<commit> | sed -n 's/^Digest: *//p'`
+prints the digest of the image built from a full commit SHA on `main`.
+
 ## Setup
 
 Run the `gh` blocks on your workstation, logged in as a repository admin, and
@@ -80,19 +95,21 @@ prints the public key line for step 3. To change the key, repeat steps 2 and 3.
 ### 3. Deployment server
 
 Needs Docker with Compose, `curl`, `openssl` and sudo. On the deployment
-server, as a user with sudo, with `key` set to the line step 2 printed:
+server, as a user with sudo, with `host` set to the API hostname Authentik's Duo
+stage will use and `key` to the line step 2 printed:
 
 ```bash
 (
 set -e
+host='<API hostname>'
 key='<public key line>'
 dir=$(mktemp -d)
 trap 'rm -rf "${dir:?}"' EXIT
 cd "$dir"
 curl -fsSLo install.sh -H 'Accept: application/vnd.github.raw+json' \
-  https://api.github.com/repos/frict-auth/frict-server/git/blobs/76831c4c5c87a477b1e7304d34f28efd6213c7d7
-echo '700cd036e15ffbe732180654a8fe8b8f4886731a275ec4abb721a67a9f65e98f  install.sh' | sha256sum --check --strict
-sudo bash install.sh "$key"
+  https://api.github.com/repos/frict-auth/frict-server/git/blobs/50e0a4ab1742f19220c4bdfd2450afd9bb2129ba
+echo '2d11dd1be28b23f2571d79e0c358dc7e7efb221990d43cde73033dcdf452049a  install.sh' | sha256sum --check --strict
+sudo bash install.sh "$host" "$key"
 )
 ```
 
@@ -107,15 +124,18 @@ It carries `deploy/setup.sh` and the files that installs:
 - the key as the only line of `~frict-deploy/.ssh/authorized_keys`, limited to
   `sudo -n /usr/local/bin/frict-deploy`;
 - `/srv/frict/data` and `/srv/frict/secrets`;
-- `/srv/frict/frict.env` and the Duo client secret, when missing.
+- `/srv/frict/frict.env`, from `deploy/frict.env.example` with the hostname and
+  a generated client ID, and the Duo client secret, when missing.
 
-It prints a `gh secret set DEPLOY_KNOWN_HOSTS` command, with this server's host
-key: run it on your workstation. It also prints the API hostname, client ID and
+It prints a `gh variable set DEPLOY_HOST` command, with the hostname the deploy
+job connects to, and a `gh secret set DEPLOY_KNOWN_HOSTS` command, with this
+server's host key: run both on your workstation. It also prints the API hostname, client ID and
 where the client secret is, for Authentik's Duo stage.
 
 Run the block again whenever `deploy/` changes; the workflow doesn't. With
 `key` empty it keeps the installed key. It replaces the root-owned files and
-keeps `frict.env`, the secrets and the data.
+keeps `frict.env`, the secrets and the data. `host` must match
+`FRICT_API_HOSTNAME` in an existing `frict.env`.
 
 The sudoers rule lets `frict-deploy` run the script, without arguments, and
 passes it `SSH_ORIGINAL_COMMAND` and no other variable from the SSH session.

@@ -36,6 +36,9 @@ const (
 	imageRepo = "frict-auth/frict-server"
 	srvDir    = "/srv/frict"
 	enrolled  = "user-enrolled-before-any-deploy"
+	// host is the API hostname the installer is given and the deployment
+	// server's name on the test network.
+	host = "frict.example.org"
 )
 
 // run executes a host command and returns its combined output and whether it
@@ -94,6 +97,7 @@ type stack struct {
 	registry string   // host:port of the registry as the host sees it
 	key      string
 	hosts    string // known_hosts line of the deployment server
+	deployTo string // the DEPLOY_HOST variable
 	base     int    // app.frict.main-commit of the image the workflow built
 	images   []string
 	// installOut is what the first install printed; fresh is installed() after it.
@@ -120,21 +124,33 @@ func (s *stack) ssh(t *testing.T, args ...string) (string, bool) {
 }
 
 // deployStep runs deploy.yml's deploy step.
-func (s *stack) deployStep(t *testing.T, key, hosts, digest string) (string, bool) {
+func (s *stack) deployStep(t *testing.T, key, hosts, deployTo, digest string) (string, bool) {
 	t.Helper()
 	return run(t, "", s.env, "docker", "compose", "exec", "-T",
-		"-e", "DEPLOY_SSH_KEY="+key, "-e", "DEPLOY_KNOWN_HOSTS="+hosts, "-e", "DIGEST="+digest,
+		"-e", "DEPLOY_SSH_KEY="+key, "-e", "DEPLOY_KNOWN_HOSTS="+hosts, "-e", "DEPLOY_HOST="+deployTo, "-e", "DIGEST="+digest,
 		"client", "bash", "-e", "-c", workflowStep(t, "Deploy this digest"))
 }
 
 func (s *stack) deploy(t *testing.T, digest string) (string, bool) {
 	t.Helper()
-	out, ok := s.deployStep(t, s.key, s.hosts, digest)
+	out, ok := s.deployStep(t, s.key, s.hosts, s.deployTo, digest)
 	t.Logf("deploy %s ok=%v\n%s", digest, ok, out)
 	if strings.Contains(out, "level=INFO") || strings.Contains(out, "level=ERROR") {
 		t.Errorf("frict-server's log reached the workflow's output")
 	}
 	return out, ok
+}
+
+// manualDeploy runs docs/deploy.md's deploy by hand on the deployment server.
+func (s *stack) manualDeploy(t *testing.T, digest string) string {
+	t.Helper()
+	block := docBlock(t, "To deploy by hand, on the deployment server, with `digest` set to the image's digest:")
+	if strings.Count(block, "digest='<sha256:digest>'\n") != 1 {
+		t.Fatal("docs/deploy.md's manual deploy block has no digest='<sha256:digest>' line")
+	}
+	out := s.server(t, strings.Replace(block, "<sha256:digest>", digest, 1))
+	t.Logf("manual deploy %s\n%s", digest, out)
+	return out
 }
 
 func (s *stack) mustDeploy(t *testing.T, digest string) string {
@@ -277,14 +293,17 @@ func writeCerts(t *testing.T, dir string) {
 	write("ghcr.key", "EC PRIVATE KEY", keyDER)
 }
 
-// ghShim stands in for gh on the workstation: `gh secret set NAME` keeps the
-// secret in /root/NAME.
+// ghShim stands in for gh on the workstation: `gh secret set NAME` and
+// `gh variable set NAME --body VALUE` keep the value in /root/NAME.
 const ghShim = `#!/bin/sh
-if [ "$1 $2" != "secret set" ] || [ "$4 $5 $6 $7" != "--repo frict-auth/frict-server --env production" ] || [ $# != 7 ]; then
+umask 077
+if [ "$1 $2" = "secret set" ] && [ "$4 $5 $6 $7" = "--repo frict-auth/frict-server --env production" ] && [ $# = 7 ]; then
+  cat > "/root/$3"
+elif [ "$1 $2" = "variable set" ] && [ "$4 $5 $6 $7 $8" = "--repo frict-auth/frict-server --env production --body" ] && [ $# = 9 ]; then
+  printf '%s' "$9" > "/root/$3"
+else
   echo "unexpected: gh $*" >&2; exit 1
 fi
-umask 077
-cat > "/root/$3"
 `
 
 // curlShim stands in for curl on the deployment server for docs/deploy.md's
@@ -322,14 +341,20 @@ func (s *stack) serve(t *testing.T, content []byte) {
 	must(t, string(content), s.env, "docker", "compose", "exec", "-T", "server", "sh", "-c", "mkdir -p /opt/fetch/blobs && cat > /opt/fetch/blobs/"+blob)
 }
 
+// installerBlock is the line before docs/deploy.md's installer block.
+const installerBlock = "stage will use and `key` to the line step 2 printed:"
+
 // install runs docs/deploy.md's installer block on the deployment server with
-// key, through the curl stand-in.
-func (s *stack) install(t *testing.T, key string) (string, bool) {
+// hostname and key, through the curl stand-in.
+func (s *stack) install(t *testing.T, hostname, key string) (string, bool) {
 	t.Helper()
-	block := docBlock(t, "server, as a user with sudo, with `key` set to the line step 2 printed:")
-	if strings.Count(block, "key='<public key line>'\n") != 1 {
-		t.Fatal("docs/deploy.md's installer block has no key='<public key line>' line")
+	block := docBlock(t, installerBlock)
+	for _, line := range []string{"host='<API hostname>'\n", "key='<public key line>'\n"} {
+		if strings.Count(block, line) != 1 {
+			t.Fatalf("docs/deploy.md's installer block has no %q line", line)
+		}
 	}
+	block = strings.Replace(block, "host='<API hostname>'", "host='"+hostname+"'", 1)
 	block = strings.Replace(block, "key='<public key line>'", "key='"+key+"'", 1)
 	return run(t, block, s.env, "docker", "compose", "exec", "-T", "-e", "PATH=/opt/fetch:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"server", "bash", "-s")
@@ -337,7 +362,7 @@ func (s *stack) install(t *testing.T, key string) (string, bool) {
 
 func (s *stack) mustInstall(t *testing.T, key string) string {
 	t.Helper()
-	out, ok := s.install(t, key)
+	out, ok := s.install(t, host, key)
 	t.Logf("install ok=%v\n%s", ok, out)
 	if !ok {
 		t.Fatal("docs/deploy.md's installer block failed")
@@ -412,13 +437,19 @@ func up(t *testing.T) *stack {
 
 	s.server(t, `for i in $(seq 60); do docker version >/dev/null 2>&1 && break; sleep 0.5; done; docker version >/dev/null`)
 	s.installOut = s.mustInstall(t, pub)
-	hostsCmd := regexp.MustCompile(`(?m)^printf .* \| gh secret set DEPLOY_KNOWN_HOSTS .*$`).FindString(s.installOut)
-	if hostsCmd == "" {
-		t.Fatalf("the installer printed no gh secret set DEPLOY_KNOWN_HOSTS command:\n%s", s.installOut)
+	for _, re := range []string{`(?m)^gh variable set DEPLOY_HOST .*$`, `(?m)^printf .* \| gh secret set DEPLOY_KNOWN_HOSTS .*$`} {
+		cmd := regexp.MustCompile(re).FindString(s.installOut)
+		if cmd == "" {
+			t.Fatalf("the installer printed no command matching %s:\n%s", re, s.installOut)
+		}
+		s.workstation(t, cmd)
 	}
-	s.workstation(t, hostsCmd)
 	s.key = s.workstation(t, "cat /root/DEPLOY_SSH_KEY")
 	s.hosts = s.workstation(t, "cat /root/DEPLOY_KNOWN_HOSTS")
+	s.deployTo = s.workstation(t, "cat /root/DEPLOY_HOST")
+	if s.deployTo != host {
+		t.Fatalf("DEPLOY_HOST = %q, want %q", s.deployTo, host)
+	}
 	s.fresh = s.installed(t)
 	s.frictEnv = s.server(t, "cat "+srvDir+"/frict.env") + "\n"
 
@@ -518,14 +549,22 @@ func TestDeploy(t *testing.T) {
 		}
 	})
 
-	t.Run("the installer makes the Duo credentials and prints what Authentik needs", func(t *testing.T) {
+	t.Run("the installer makes frict.env from frict.env.example and the Duo credentials, and prints what Authentik needs", func(t *testing.T) {
+		example, err := os.ReadFile("../frict.env.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		unfilled := regexp.MustCompile(`(?m)^(FRICT_API_HOSTNAME|FRICT_CLIENT_ID)=.*$`).ReplaceAllString(s.frictEnv, "$1=")
+		if unfilled != string(example) {
+			t.Errorf("frict.env, but for the hostname and client ID:\n%s\nwant frict.env.example:\n%s", unfilled, example)
+		}
 		var settings []string
 		for line := range strings.Lines(s.frictEnv) {
 			if line != "\n" && !strings.HasPrefix(line, "#") {
 				settings = append(settings, line)
 			}
 		}
-		m := regexp.MustCompile(`^FRICT_API_HOSTNAME=api\.frict\.app\nFRICT_CLIENT_ID=(DI[0-9A-F]{18})\n$`).FindStringSubmatch(strings.Join(settings, ""))
+		m := regexp.MustCompile(`^FRICT_API_HOSTNAME=` + regexp.QuoteMeta(host) + `\nFRICT_CLIENT_ID=(DI[0-9A-F]{18})\n$`).FindStringSubmatch(strings.Join(settings, ""))
 		if m == nil {
 			t.Fatalf("frict.env sets %q, want only the API hostname and a generated client ID", settings)
 		}
@@ -535,8 +574,8 @@ func TestDeploy(t *testing.T) {
 		}
 		described := regexp.MustCompile(`(?m)^(# .*)\n#?FRICT_\w+=`).FindAllStringSubmatch(s.frictEnv, -1)
 		for _, c := range described {
-			if !regexp.MustCompile(`^# (Needed now|Needed to enroll phones|Only for push, later|Optional, default \S+):`).MatchString(c[1]) {
-				t.Errorf("frict.env comment %q doesn't say whether the variable is needed now, to enroll phones, only for push, or optional with its default", c[1])
+			if !regexp.MustCompile(`^# (Needed now|Needed to enroll phones|For push|Optional, default \S+):`).MatchString(c[1]) {
+				t.Errorf("frict.env comment %q doesn't say whether the variable is needed now, to enroll phones, for push, or optional with its default", c[1])
 			}
 		}
 		if all := len(regexp.MustCompile(`(?m)^#?FRICT_\w+=`).FindAllString(s.frictEnv, -1)); all != 12 || len(described) != all {
@@ -546,7 +585,7 @@ func TestDeploy(t *testing.T) {
 		if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(secret) {
 			t.Errorf("duo-client-secret = %q, want 40 random hex digits", secret)
 		}
-		for _, want := range []string{"API hostname api.frict.app, client ID " + m[1] + ",", "client secret: sudo cat " + srvDir + "/secrets/duo-client-secret"} {
+		for _, want := range []string{"API hostname " + host + ", client ID " + m[1] + ",", "client secret: sudo cat " + srvDir + "/secrets/duo-client-secret"} {
 			if !strings.Contains(s.installOut, want) {
 				t.Errorf("the installer's output lacks %q", want)
 			}
@@ -596,7 +635,7 @@ func TestDeploy(t *testing.T) {
 		if want := "8080/tcp -> 127.0.0.1:8081"; listeners != want {
 			t.Errorf("published ports = %q, want %q", listeners, want)
 		}
-		if out, ok := run(t, "", s.env, "docker", "compose", "exec", "-T", "client", "curl", "-sS", "--max-time", "5", "http://api.frict.app:8081/healthz"); ok || !strings.Contains(out, "curl: (7)") {
+		if out, ok := run(t, "", s.env, "docker", "compose", "exec", "-T", "client", "curl", "-sS", "--max-time", "5", "http://"+host+":8081/healthz"); ok || !strings.Contains(out, "curl: (7)") {
 			t.Errorf("from another host: ok=%v %q, want no connection", ok, out)
 		}
 		roots := s.server(t, `docker cp frict-frict-server-1:/etc/ssl/certs/ca-certificates.crt - | tar -xO`)
@@ -611,7 +650,7 @@ func TestDeploy(t *testing.T) {
 		}
 		env := s.server(t, `docker inspect --format '{{join .Config.Env "\n"}}' frict-frict-server-1 | grep '^FRICT_' | sort`)
 		id := regexp.MustCompile(`(?m)^FRICT_CLIENT_ID=.*$`).FindString(s.frictEnv)
-		want := "FRICT_API_HOSTNAME=api.frict.app\nFRICT_ATTESTATION=strict\n" + id + "\nFRICT_CLIENT_SECRET_FILE=/secrets/duo-client-secret\nFRICT_DB_PATH=/data/frict.db\nFRICT_LISTEN=:8080\nFRICT_TRUSTED_PROXIES=10.231.0.1"
+		want := "FRICT_API_HOSTNAME=" + host + "\nFRICT_ATTESTATION=strict\n" + id + "\nFRICT_CLIENT_SECRET_FILE=/secrets/duo-client-secret\nFRICT_DB_PATH=/data/frict.db\nFRICT_LISTEN=:8080\nFRICT_TRUSTED_PROXIES=10.231.0.1"
 		if env != want {
 			t.Errorf("frict-server's FRICT_ environment:\n%s\nwant\n%s", env, want)
 		}
@@ -651,10 +690,31 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 		src, _ := installer(t)
 		before := s.snapshot(t) + s.installed(t) + s.kept(t)
 		s.serve(t, []byte(strings.Replace(string(src), "\n", "\ntouch /tmp/pwned\n", 1)))
-		out, ok := s.install(t, "")
+		out, ok := s.install(t, host, "")
 		s.serve(t, src)
 		if ok || !strings.Contains(out, "install.sh: FAILED") {
 			t.Errorf("ok=%v, want sha256sum to fail:\n%s", ok, out)
+		}
+		if after := s.snapshot(t) + s.installed(t) + s.kept(t); before != after {
+			t.Errorf("changed:\n--- before\n%s\n--- after\n%s", before, after)
+		}
+	})
+
+	t.Run("the installer refuses a missing, malformed or changed hostname", func(t *testing.T) {
+		before := s.snapshot(t) + s.installed(t) + s.kept(t)
+		for _, c := range []struct{ hostname, refusal string }{
+			{"", "want the API hostname first, lowercase, e.g. frict.example.org; got ''. Nothing changed."},
+			{"<API hostname>", "want the API hostname first"},
+			{"Frict.Example.org", "want the API hostname first"},
+			{"frict", "want the API hostname first"},
+			{"frict.example.org/x", "want the API hostname first"},
+			{"frict.example.org;touch", "want the API hostname first"},
+			{"other.example.org", "/srv/frict/frict.env sets FRICT_API_HOSTNAME=" + host + ", not other.example.org. Nothing changed."},
+		} {
+			out, ok := s.install(t, c.hostname, "")
+			if ok || !strings.Contains(out, c.refusal) {
+				t.Errorf("hostname %q: ok=%v, want %q:\n%s", c.hostname, ok, c.refusal, out)
+			}
 		}
 		if after := s.snapshot(t) + s.installed(t) + s.kept(t); before != after {
 			t.Errorf("changed:\n--- before\n%s\n--- after\n%s", before, after)
@@ -674,8 +734,8 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 			pub + "A",
 			rsa,
 		} {
-			out, ok := s.install(t, key)
-			if ok || !strings.Contains(out, "want at most one argument, one ssh-ed25519 public key line. Nothing changed.") {
+			out, ok := s.install(t, host, key)
+			if ok || !strings.Contains(out, "want at most one ssh-ed25519 public key line after the hostname. Nothing changed.") {
 				t.Errorf("key %q: ok=%v, want a refusal:\n%s", key, ok, out)
 			}
 		}
@@ -729,7 +789,7 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 			"/usr/bin/sudo -n /usr/local/bin/frict-deploy " + v1,
 			"internal-sftp",
 		} {
-			args := []string{"frict-deploy@api.frict.app"}
+			args := []string{"frict-deploy@" + host}
 			if cmd != "" {
 				args = append(args, cmd)
 			}
@@ -741,15 +801,27 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 			{"an image the workflow didn't build", unlabelled, "REFUSED: the image has no app.frict.main-commit label"},
 			{"a command in the label", hostileLabel, "REFUSED: the image has no app.frict.main-commit label"},
 		} {
-			refuse([]string{"frict-deploy@api.frict.app", digest.digest}, digest.name, digest.refusal)
+			refuse([]string{"frict-deploy@" + host, digest.digest}, digest.name, digest.refusal)
 		}
-		if out, ok := s.ssh(t, "-s", "frict-deploy@api.frict.app", "sftp"); ok {
+		for _, cmd := range []string{
+			"sudo /usr/local/bin/frict-deploy",
+			"sudo /usr/local/bin/frict-deploy ''",
+			"sudo /usr/local/bin/frict-deploy latest",
+			"sudo /usr/local/bin/frict-deploy " + v1 + " " + v1,
+			"SSH_ORIGINAL_COMMAND=" + v1 + " sudo /usr/local/bin/frict-deploy " + v1,
+		} {
+			out, ok := run(t, "", s.env, "docker", "compose", "exec", "-T", "server", "bash", "-c", cmd)
+			if ok || !strings.Contains(out, "REFUSED: want sha256:") {
+				t.Errorf("%s on the server: ok=%v, want a refusal: %s", cmd, ok, out)
+			}
+		}
+		if out, ok := s.ssh(t, "-s", "frict-deploy@"+host, "sftp"); ok {
 			t.Errorf("sftp: ok=%v, want a failure: %s", ok, out)
 		}
-		if out, ok := s.ssh(t, "-tt", "frict-deploy@api.frict.app", "sh"); ok || !strings.Contains(out, "PTY allocation request failed") {
+		if out, ok := s.ssh(t, "-tt", "frict-deploy@"+host, "sh"); ok || !strings.Contains(out, "PTY allocation request failed") {
 			t.Errorf("pty: ok=%v, want no pty: %s", ok, out)
 		}
-		if out, ok := s.ssh(t, "-W", "127.0.0.1:8081", "frict-deploy@api.frict.app"); ok || !strings.Contains(out, "administratively prohibited") {
+		if out, ok := s.ssh(t, "-W", "127.0.0.1:8081", "frict-deploy@"+host); ok || !strings.Contains(out, "administratively prohibited") {
 			t.Errorf("forwarding: ok=%v, want prohibited: %s", ok, out)
 		}
 		if after := s.snapshot(t); before != after {
@@ -757,23 +829,24 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 		}
 	})
 
-	t.Run("workflow step fails before connecting without a secret and on a wrong host key", func(t *testing.T) {
+	t.Run("workflow step fails before connecting without a secret or DEPLOY_HOST, and on a wrong host key", func(t *testing.T) {
 		before := s.snapshot(t)
-		for name, args := range map[string][3]string{
-			"DEPLOY_SSH_KEY":     {"", s.hosts, v1},
-			"DEPLOY_KNOWN_HOSTS": {s.key, "", v1},
-			"DIGEST":             {s.key, s.hosts, ""},
+		for name, args := range map[string][4]string{
+			"DEPLOY_SSH_KEY":     {"", s.hosts, s.deployTo, v1},
+			"DEPLOY_KNOWN_HOSTS": {s.key, "", s.deployTo, v1},
+			"DEPLOY_HOST":        {s.key, s.hosts, "", v1},
+			"DIGEST":             {s.key, s.hosts, s.deployTo, ""},
 		} {
-			out, ok := s.deployStep(t, args[0], args[1], args[2])
+			out, ok := s.deployStep(t, args[0], args[1], args[2], args[3])
 			if want := "::error::" + name + " is empty"; ok || !strings.HasPrefix(out, want) {
 				t.Errorf("ok=%v %q, want %q", ok, out, want)
 			}
 		}
-		wrong := s.compose(t, "exec", "-T", "client", "sh", "-c", "ssh-keygen -q -t ed25519 -N '' -f /root/wrong && printf 'api.frict.app ' && cut -d' ' -f1,2 /root/wrong.pub")
-		if out, ok := s.deployStep(t, s.key, wrong, v1); ok || !strings.Contains(out, "Host key verification failed") {
+		wrong := s.compose(t, "exec", "-T", "client", "sh", "-c", "ssh-keygen -q -t ed25519 -N '' -f /root/wrong && printf '"+host+" ' && cut -d' ' -f1,2 /root/wrong.pub")
+		if out, ok := s.deployStep(t, s.key, wrong, s.deployTo, v1); ok || !strings.Contains(out, "Host key verification failed") {
 			t.Errorf("wrong host key: ok=%v %s", ok, out)
 		}
-		if out, ok := s.deployStep(t, s.key, "other.example "+strings.TrimPrefix(s.hosts, "api.frict.app "), v1); ok || !strings.Contains(out, "Host key verification failed") {
+		if out, ok := s.deployStep(t, s.key, "other.example "+strings.TrimPrefix(s.hosts, host+" "), s.deployTo, v1); ok || !strings.Contains(out, "Host key verification failed") {
 			t.Errorf("unknown host: ok=%v %s", ok, out)
 		}
 		if after := s.snapshot(t); before != after {
@@ -781,8 +854,8 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 		}
 	})
 
-	t.Run("newer build replaces the running one, with a backup", func(t *testing.T) {
-		s.mustDeploy(t, v1)
+	t.Run("newer build deployed by hand replaces the running one, with a backup", func(t *testing.T) {
+		s.manualDeploy(t, v1)
 		s.wantServing(t, v1)
 		env := s.server(t, "cat "+srvDir+"/.env")
 		if want := fmt.Sprintf("FRICT_DIGEST=%s\nFRICT_MAIN_COMMIT=%d\nFRICT_PREVIOUS_DIGEST=%s", v1, s.base+2, v0); env != want {
@@ -926,7 +999,7 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 		var out bytes.Buffer
 		cmd := exec.CommandContext(ctx, "docker", "compose", "exec", "-T", "-e", "LANG=from-client", "-e", "LC_PROBE=from-client", "client",
 			"ssh", "-F", "/dev/null", "-i", "/root/DEPLOY_SSH_KEY", "-o", "UserKnownHostsFile=/root/DEPLOY_KNOWN_HOSTS", "-o", "SendEnv=LANG LC_PROBE",
-			"frict-deploy@api.frict.app", v4)
+			"frict-deploy@"+host, v4)
 		cmd.Env, cmd.Stdout, cmd.Stderr = append(os.Environ(), s.env...), &out, &out
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -938,7 +1011,7 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 			!strings.Contains(env, "\nSSH_ORIGINAL_COMMAND="+v4+"\n") || strings.Contains(env, "from-client") {
 			t.Errorf("frict-deploy's environment:\n%s\nwant the names %s, SSH_ORIGINAL_COMMAND=%s and nothing from the client", env, want, v4)
 		}
-		if out, ok := s.ssh(t, "frict-deploy@api.frict.app", v4); ok || !strings.Contains(out, "another deploy is running") {
+		if out, ok := s.ssh(t, "frict-deploy@"+host, v4); ok || !strings.Contains(out, "another deploy is running") {
 			t.Errorf("second deploy: ok=%v %s", ok, out)
 		}
 		s.compose(t, "exec", "-T", "client", "pkill", "-9", "-x", "ssh")
@@ -982,14 +1055,24 @@ done
 cd "$old"
 `+handSetup+`
 install -o root -g root -m 0600 /dev/stdin /srv/frict/frict.env <<'ENV'
-FRICT_API_HOSTNAME=api.frict.app
+# Edited by hand, as on a live server.
+FRICT_API_HOSTNAME=`+host+`
 FRICT_CLIENT_ID=DITEST00000000000000
+FRICT_APP_SIGNING_CERTS=`+strings.TrimSuffix(strings.Repeat("AB:", 32), ":")+`
+FRICT_FCM_PROJECT_ID=frict-test
+FRICT_FCM_CREDENTIALS_FILE=/secrets/fcm-sa.json
 ENV
+pem=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | awk '{printf "%s\\n", $0}')
+printf '{"type":"service_account","client_email":"push@frict-test.iam.gserviceaccount.com","private_key":"%s","token_uri":"https://oauth2.googleapis.com/token"}' "$pem" |
+  install -o 65532 -g 65532 -m 0400 /dev/stdin /srv/frict/secrets/fcm-sa.json
 printf 'restrict,command="/usr/bin/sudo -n /usr/local/bin/frict-deploy" %s\n' '`+pub+`' > /home/frict-deploy/.ssh/authorized_keys
 cd /
 rm -rf "${old:?}"`)
 		s.mustDeploy(t, v4)
 		s.wantServing(t, v4)
+		if log := s.server(t, "docker logs frict-frict-server-1 2>&1"); !strings.Contains(log, "msg=\"push enabled\" fcm_project=frict-test") || !strings.Contains(log, " signing_certs=1") {
+			t.Fatalf("the hand-edited frict.env's push and signing settings aren't in effect:\n%s", log)
+		}
 		if got := s.installed(t); got == s.fresh {
 			t.Fatal("the hand setup matches a fresh install, so the installer has nothing to upgrade")
 		}
