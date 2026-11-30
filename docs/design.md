@@ -8,8 +8,10 @@ The name comes from the Greek *phryktós*, a signal fire.
 Read these before deploying.
 
 - **Approve-only.** Authentik's Duo stage puts nothing from frict-server on
-  the login page, so there is no number to match. NIST SP 800-63B-4 calls
-  approval without a transferred secret "no longer considered acceptable"
+  the login page, so there is no number to match: `/auth` is synchronous,
+  and Authentik uses its answer only to allow or deny (inferred from
+  Authentik 2026.8.5's `authenticator_validate` source). NIST SP 800-63B-4
+  calls approval without a transferred secret "no longer considered acceptable"
   (§3.1.3) and requires out-of-band authenticators that ask for approval to
   accept the secret's transfer instead (§3.1.3.1). Frict doesn't meet that,
   and it is open to push bombing. The gap is accepted; the
@@ -137,6 +139,7 @@ job.
 - "I didn't start this" means the password is compromised: the push only
   happens after the password step.
 - An approval resets the push count, not the "I didn't start this" count.
+  Nothing lifts a pause early.
 - A refused push answers `deny` with Duo's `locked_out` status, and
   `status_msg` names the safeguard. No push is sent and none is counted.
 - frict-server never disables a device. To stop one, an Authentik admin
@@ -159,18 +162,42 @@ Every rejected request is one `WARN` line with message `security`, naming
 the event, endpoint, reason and client IP. Signatures, keys, secrets,
 activation codes and FIDs are never logged. The client IP is the TCP peer
 or, when the peer is in `FRICT_TRUSTED_PROXIES` (default loopback), the
-last `X-Forwarded-For` hop that isn't.
+last `X-Forwarded-For` hop that isn't, or `X-Real-IP` when there is no
+`X-Forwarded-For`.
+
+| `event` | `reason` |
+|---|---|
+| `duo_signature_rejected` | `missing_credentials`, `malformed_header`, `unknown_client_id`, `missing_date`, `malformed_date`, `stale_date`, `repeated_x_duo_header`, `bad_signature` |
+| `duo_request_rejected` | `unreadable_body`, `bad_params`, `unknown_user` (also a malformed or removed user ID) |
+| `device_signature_rejected` | `missing_credentials`, `malformed_header`, `malformed_user_id`, `stale_timestamp`, `bad_signature`, `wrong_endpoint` (valid for another device endpoint: a replay), `unknown_device`, `internal_error` |
+| `device_request_rejected` | `unreadable_body`, `bad_request`, `bad_enroll_body`, `activation_invalid`, `activation_used` (a replayed enrollment), `user_mismatch`, `challenge_not_found`, `challenge_not_pending` (a replayed answer) |
+| `attestation_rejected` | `malformed`, `chain_signature`, `untrusted_root`, `outside_validity`, `revoked`, `key_mismatch`, `challenge_mismatch`, `security_level`, `key_properties`, `user_auth`, `package`, `signing_cert` (also when `FRICT_APP_SIGNING_CERTS` is empty); field `key` names `device_key` or `approval_key` |
+
+`user_id` is logged only when the request names one of the form Frict
+issues, unverified. `locked_out` answers are not security events.
 
 ## TLS
 
-Authentik's `duo_client` trusts only its own bundle of CA roots, and Let's
-Encrypt's root isn't in it. frict-server's certificate therefore either
-chains to a root in that bundle, or the system CA bundle is mounted over
-`duo_client`'s `ca_certs.pem` in the Authentik server and worker.
+Authentik's `duo_client` trusts only its own bundle of CA roots:
+Authentik passes it no CA option. Let's Encrypt's root isn't in the bundle,
+and neither are Google Trust Services' (a GTS chain ending at GTS Root R1
+fails with `CERTIFICATE_VERIFY_FAILED`, and GTS, not the client, picks the
+intermediate). frict-server's certificate therefore either chains to a root
+in that bundle, or the system CA bundle is mounted over `duo_client`'s
+`ca_certs.pem` in the Authentik server and worker
+([install.md](install.md#5-ca-bundle-in-authentik-authentik-host)).
 `scripts/duo-tls-check.sh` runs `duo_client` inside a container to prove
-the chain is accepted; CI runs it against the e2e stack. The mount path
-contains the image's Python version, so rerun the check on every Authentik
-upgrade.
+the chain is accepted; `e2e/run.sh` runs it in the e2e stack's server and
+worker before the tests, so CI fails if the mount stops landing on the
+bundle. The mount path contains the image's Python version, so rerun the
+check on every Authentik upgrade.
+
+- **Without the mount:** an AWS ACM certificate from its ACME endpoint
+  chains to Amazon Root CA 1–4 or Starfield Services G2, all in the
+  bundle (untested end to end).
+- **Upstream:** `duo_client` 5.7.0 has `disable_ca_pinning`, which uses the
+  system trust store with verification on; Authentik's Duo stage has no
+  setting for it (untested).
 
 ## Timing limits
 
@@ -178,6 +205,27 @@ upgrade.
 |---|---|---|
 | Authentik's `/auth` wait | ~213 s, then HTTP 408 (measured) | `FRICT_CHALLENGE_TTL` is capped at 120 s |
 | SSSD PAM login | ~90 s | `FRICT_CHALLENGE_TTL` ≤ 85 s for LDAP logins; SSSD needs `ldap_opt_timeout = 90` (`TestSSSDTunedSurvivesPush`) |
+
+- **Authentik.** `duo_client` sets no timeout of its own and Authentik
+  passes none. Authentik's front server cuts every request after the sum
+  of its `timeout_http_read_header`, `timeout_http_read`,
+  `timeout_http_write` and `timeout_http_idle` settings, 5 + 30 + 60 + 120
+  = 215 s by default, with HTTP 408 (inferred from Authentik 2026.8.5
+  source). A 240 s hold ended in that 408 after about 213 s.
+- **SSSD's cutoff.** The PAM responder drops a client idle for longer than
+  `client_idle_timeout` (60 s, checked every 30 s), and waiting on the
+  backend counts as idle: a login waiting on its bind fails at ~90 s.
+  Raising the setting moved the cutoff, to 120 s, which matches SSSD's fixed
+  responder-to-backend call limit (inferred from SSSD 2.9.4 source).
+- **SSSD's bind timeout.** `ldap_opt_timeout` (default 8 s) bounds the
+  user's bind. When it expires, SSSD binds again with no retry limit, and
+  each bind is a new Authentik flow and a new push. The outpost completes
+  every abandoned bind in Authentik, so approving any of them is a real
+  login. The binds go on after the PAM login has failed, until SSSD's
+  backend stops (`TestSSSDDefaultTimeoutsLosePush` stops it).
+  `ldap_opt_timeout = 90` sits above the push expiry and under the
+  client-idle cutoff. It also bounds StartTLS and synchronous LDAP calls, so
+  an unresponsive LDAP server holds a login for up to 90 s.
 
 ## Settled decisions
 

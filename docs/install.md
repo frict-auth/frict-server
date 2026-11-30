@@ -15,8 +15,8 @@ Blocks run in `( … )` and stop if an input variable is unset.
 - A Linux Frict host with Docker Compose, `curl`, `openssl`, sudo, and
   `sshd` for deploys from GitHub.
 - A public DNS name (here `frict.example.org`) pointing straight at the
-  Frict host, for phones and Authentik. A CDN terminating TLS breaks
-  [what Authentik accepts](#5-ca-bundle-in-authentik-authentik-host).
+  Frict host, with HTTPS on port 443 (`duo_client` takes no port). A CDN
+  terminating TLS breaks [what Authentik accepts](#5-ca-bundle-in-authentik-authentik-host).
 - A reverse proxy on the Frict host. `deploy/compose.yaml` publishes
   frict-server on `127.0.0.1:8081` and trusts `X-Forwarded-For` only from
   `10.231.0.1`, its network's gateway, where a proxy on the host comes
@@ -70,12 +70,13 @@ sudo -l -U frict-deploy | sed '1,/may run the following commands/d'
 )
 ```
 
-Expect `frict-deploy` alone, then `(root) NOPASSWD: /usr/local/bin/frict-deploy ""`.
+Expect `frict-deploy` alone (`docker` group membership is equivalent to
+root), then `(root) NOPASSWD: /usr/local/bin/frict-deploy ""`.
 
 ## 2. Configure (Frict host)
 
-`/srv/frict/frict.env` (edit with `sudoedit`) comes from
-`deploy/frict.env.example`, which explains each variable;
+`/srv/frict/frict.env` (`root:root`, mode 0600; edit with `sudoedit`)
+comes from `deploy/frict.env.example`, which explains each variable;
 `cmd/frict-server/main.go` documents them all. The installer fills the two
 required ones; `compose.yaml` fixes paths, trusted proxy and strict
 attestation.

@@ -112,6 +112,9 @@ Bind it to a notification rule with a transport: Events → Notification
 Rules → expand the rule's row → Create or bind… → existing policy. A rule
 with no transport, or no enabled policy binding, does nothing.
 
+Don't alert on `locked_out`: while a pause lasts, the login page resubmits
+by itself dozens of times a minute.
+
 ### Configuration-error emails
 
 Authentik's login page re-sends the Duo request after every failure
@@ -199,6 +202,12 @@ stdin only, never as an argument or environment variable.
 | Device unknown to frict-server | `frict-test-push: Received 400 Invalid request parameters: user_id` | 1 |
 | Wrong client secret | `frict-test-push: Received 401 Invalid signature in request credentials` | 1 |
 | No device, or several and no `pick` | the device list and `Set pick to one of these and run again.` | 1 |
+
+## Minimum app version
+
+Raise `FRICT_MIN_APP_VERSION` only once the new app is on Google Play:
+until a phone updates, its user can't sign in with Frict
+([device-protocol.md](device-protocol.md#app-version)).
 
 ## Remove stale devices
 

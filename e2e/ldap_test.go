@@ -48,7 +48,7 @@ var ldapDevices = map[string]device{}
 
 func userDN(username string) string { return "cn=" + username + ",ou=users," + ldapBaseDN }
 
-// setupLDAP builds the M5 design (docs/ldap.md): one LDAP provider whose bind
+// setupLDAP builds the design in docs/ldap.md: one LDAP provider whose bind
 // flow, run only by the outpost, is identification -> password -> Frict
 // validation -> login, where the validation stage denies users without a
 // device and a negated user binding lets only the service account skip it.
@@ -383,7 +383,7 @@ func requireDelayAbove(t *testing.T, d time.Duration) {
 	}
 }
 
-// TestLDAPBindWaitsForPush proves M0 (d): a plain simple bind (no TOTP
+// TestLDAPBindWaitsForPush: a plain simple bind (no TOTP
 // suffix) through the outpost runs the bind flow, which sends one push to
 // frict-server, waits for the phone's approval, and succeeds.
 func TestLDAPBindWaitsForPush(t *testing.T) {
@@ -422,7 +422,7 @@ func TestLDAPBindFailsWhenPushDenied(t *testing.T) {
 	}
 }
 
-// TestSSSDDefaultTimeoutsLosePush documents M0 (e)'s baseline: with SSSD's
+// TestSSSDDefaultTimeoutsLosePush: with SSSD's
 // default timeouts the user's bind times out after ldap_opt_timeout (8 s),
 // SSSD reconnects and binds again, and each new bind sends another push.
 // PAM auth fails even though the phone approves every push.
@@ -449,7 +449,7 @@ func TestSSSDDefaultTimeoutsLosePush(t *testing.T) {
 	}
 }
 
-// TestSSSDTunedSurvivesPush proves M0 (e): with the tuned reference sssd.conf
+// TestSSSDTunedSurvivesPush: with the tuned reference sssd.conf
 // PAM auth waits for one push and succeeds.
 func TestSSSDTunedSurvivesPush(t *testing.T) {
 	const user = "ldap-carol"

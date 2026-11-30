@@ -58,7 +58,7 @@ type Store interface {
 }
 
 // Safeguards limit pushes and say when not_me denies pause them
-// (docs/PLAN.md Safeguards). Durations are whole seconds.
+// (docs/design.md Safeguards). Durations are whole seconds.
 type Safeguards struct {
 	// PushCap pushes since a user's last successful login, after which
 	// the user gets one push per PushCooldown.
