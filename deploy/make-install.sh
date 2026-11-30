@@ -16,7 +16,7 @@ umask 077
 dir=$(mktemp -d)
 trap 'rm -rf "${dir:?}"' EXIT
 HEAD
-  for f in setup.sh frict-deploy sudoers compose.yaml; do
+  for f in setup.sh frict-deploy sudoers compose.yaml frict.env.example; do
     if grep -qx "$end" "deploy/$f" || [[ -n $(tail -c 1 "deploy/$f") ]]; then
       echo "deploy/$f must end in a newline and not contain the line $end" >&2
       exit 1

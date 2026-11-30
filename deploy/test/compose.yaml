@@ -27,7 +27,7 @@ services:
       - /var/lib/containerd
     networks:
       default:
-        aliases: [api.frict.app]
+        aliases: [frict.example.org]
 
   # Your workstation, and where the workflow's deploy step runs.
   client:

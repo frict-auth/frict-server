@@ -15,7 +15,7 @@ import (
 // checks it with to what deploy/make-install.sh makes of deploy/.
 func TestInstallerCurrent(t *testing.T) {
 	tree := t.TempDir()
-	for _, f := range []string{"deploy/make-install.sh", "deploy/setup.sh", "deploy/frict-deploy", "deploy/sudoers", "deploy/compose.yaml", "deploy/install.sh", "docs/deploy.md"} {
+	for _, f := range []string{"deploy/make-install.sh", "deploy/setup.sh", "deploy/frict-deploy", "deploy/sudoers", "deploy/compose.yaml", "deploy/frict.env.example", "deploy/install.sh", "docs/deploy.md"} {
 		src, err := os.ReadFile(filepath.Join("../..", f))
 		if err != nil {
 			t.Fatal(err)
@@ -43,7 +43,7 @@ func TestInstallerCurrent(t *testing.T) {
 	}
 	src, blob := installer(t)
 	sum := sha256.Sum256(src)
-	doc := docBlock(t, "server, as a user with sudo, with `key` set to the line step 2 printed:")
+	doc := docBlock(t, installerBlock)
 	for _, want := range []string{"/git/blobs/" + blob + "\n", "\necho '" + hex.EncodeToString(sum[:]) + "  install.sh' | sha256sum --check --strict\n"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("docs/deploy.md's installer block lacks %q", want)

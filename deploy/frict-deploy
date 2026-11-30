@@ -1,8 +1,8 @@
 #!/bin/bash
-# Deploys one digest of the frict-server image on the deployment server. Runs as
-# root through sudo from the forced command of GitHub's deploy key, so
-# SSH_ORIGINAL_COMMAND is the client's input: one sha256 digest and nothing
-# else. docs/deploy.md.
+# Deploys one digest of the frict-server image on the deployment server, as
+# root. The digest is the one argument when an operator runs it, or
+# SSH_ORIGINAL_COMMAND when GitHub's deploy key runs it through sudo; sudoers
+# gives that path no arguments. docs/deploy.md.
 #
 # Output reaches a public Actions log; frict-server's own logs stay in logs/.
 set -euo pipefail
@@ -16,9 +16,9 @@ health_wait=20
 # Deploys whose backup and logs a successful deploy keeps, its own included.
 keep=5
 
-digest=${SSH_ORIGINAL_COMMAND-}
-if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
-  echo "REFUSED: want sha256:<64 lowercase hex digits> and nothing else. Nothing changed." >&2
+digest=${1-${SSH_ORIGINAL_COMMAND-}}
+if (($# > 1)) || [[ $# == 1 && -v SSH_ORIGINAL_COMMAND ]] || [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+  echo "REFUSED: want sha256:<64 lowercase hex digits> and nothing else, as the one argument or SSH_ORIGINAL_COMMAND, not both. Nothing changed." >&2
   exit 2
 fi
 
