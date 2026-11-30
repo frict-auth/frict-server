@@ -25,11 +25,26 @@ Read these before deploying.
   approve (it polls while open), or the operator builds and publishes their
   own app with their own Firebase project.
 - **Enrollment needs the app's signing digests.** frict-server refuses
-  every enrollment until `FRICT_APP_SIGNING_CERTS` lists a SHA-256 digest
-  of the app's signing certificate. For the Play build:
+  every enrollment until `FRICT_APP_SIGNING_CERTS` lists the SHA-256
+  signing-certificate digest(s) of the app build your users install: your
+  own build or the Play build. To read them, install that build on a phone
+  connected over adb and run (needs `adb` and `apksigner` from the Android
+  SDK build-tools):
 
-  TODO: Play app-signing certificate SHA-256 digest(s), from Play Console
-  → Test and release → App integrity → App signing.
+  ```bash
+  ( set -eo pipefail
+    pkg=app.frict.android
+    dir=$(mktemp -d)
+    for p in $(adb shell pm path "$pkg" | sed 's/^package://' | tr -d '\r'); do
+      adb pull "$p" "$dir/" >/dev/null
+    done
+    apksigner verify --print-certs "$dir/base.apk" | sed -n 's/.*SHA-256 digest: //p' | paste -sd,
+  )
+  ```
+
+  Expect adb's "1 file pulled" line, then one line of comma-separated hex
+  ready for `FRICT_APP_SIGNING_CERTS`. Case and colons don't matter, so Play
+  Console's colon form works too.
 
 - **Free software, no support.** Frict is licensed under the GNU GPL v3.
   Nobody supports third-party deployments.
@@ -175,4 +190,4 @@ upgrade.
 | FCM carries random IDs only | The push provider learns nothing about the login |
 | Custom device signature, not RFC 9421 or WebAuthn | Neither platform ships the parsers; see [device-protocol.md](device-protocol.md) |
 | Strict attestation by default | A software key or a repackaged app can't enroll |
-| SQLite, Go standard library plus `golang.org/x/oauth2` | One file to back up; few dependencies |
+| SQLite, Go standard library plus `golang.org/x/oauth2` and `github.com/boombuler/barcode` (QR) | One file to back up; few dependencies |
