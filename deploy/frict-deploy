@@ -2,7 +2,7 @@
 # Deploys one digest of the frict-server image on the deployment server, as
 # root. The digest is the one argument when an operator runs it, or
 # SSH_ORIGINAL_COMMAND when GitHub's deploy key runs it through sudo; sudoers
-# gives that path no arguments. docs/deploy.md.
+# gives that path no arguments. docs/install.md.
 #
 # Output reaches a public Actions log; frict-server's own logs stay in logs/.
 set -euo pipefail
@@ -109,7 +109,7 @@ go_back() {
   echo "SERVER IS DOWN: going back to $current failed too."
   if grep -qs "newer than this binary" "logs/$stamp-server-${current:7:12}.log"; then
     echo "The new version migrated the database and the previous one refuses the newer schema."
-    echo "Restore $dir/backups/$stamp.tar (docs/deploy.md, Restore)."
+    echo "Restore $dir/backups/$stamp.tar (docs/operations.md, Restore)."
   fi
   exit 1
 }

@@ -1,7 +1,7 @@
 //go:build deploy
 
 // Package deploy runs deploy.yml's own build, push and deploy steps against a
-// registry and a deployment server in containers: a real sshd with docs/deploy.md's forced
+// registry and a deployment server in containers: a real sshd with docs/install.md's forced
 // command, a real Docker daemon, and frict-deploy as it runs in production.
 package deploy
 
@@ -141,14 +141,10 @@ func (s *stack) deploy(t *testing.T, digest string) (string, bool) {
 	return out, ok
 }
 
-// manualDeploy runs docs/deploy.md's deploy by hand on the deployment server.
+// manualDeploy runs docs/install.md's deploy by hand on the deployment server.
 func (s *stack) manualDeploy(t *testing.T, digest string) string {
 	t.Helper()
-	block := docBlock(t, "To deploy by hand, on the deployment server, with `digest` set to the image's digest:")
-	if strings.Count(block, "digest='<sha256:digest>'\n") != 1 {
-		t.Fatal("docs/deploy.md's manual deploy block has no digest='<sha256:digest>' line")
-	}
-	out := s.server(t, strings.Replace(block, "<sha256:digest>", digest, 1))
+	out := s.server(t, "digest='"+digest+"'\n"+docBlock(t, installDoc, "With `digest` set to the printed `sha256:…`, deploy:"))
 	t.Logf("manual deploy %s\n%s", digest, out)
 	return out
 }
@@ -306,7 +302,7 @@ else
 fi
 `
 
-// curlShim stands in for curl on the deployment server for docs/deploy.md's
+// curlShim stands in for curl on the deployment server for docs/install.md's
 // download: it serves /opt/fetch/blobs/ID for GitHub's URL of blob ID.
 const curlShim = `#!/bin/bash
 if [[ $# != 5 || $1 != -fsSLo || $3 != -H || $4 != 'Accept: application/vnd.github.raw+json' ||
@@ -341,21 +337,14 @@ func (s *stack) serve(t *testing.T, content []byte) {
 	must(t, string(content), s.env, "docker", "compose", "exec", "-T", "server", "sh", "-c", "mkdir -p /opt/fetch/blobs && cat > /opt/fetch/blobs/"+blob)
 }
 
-// installerBlock is the line before docs/deploy.md's installer block.
-const installerBlock = "stage will use and `key` to the line step 2 printed:"
+// installerBlock is the line before docs/install.md's installer block.
+const installerBlock = "Then, as a user with sudo:"
 
-// install runs docs/deploy.md's installer block on the deployment server with
+// install runs docs/install.md's installer block on the deployment server with
 // hostname and key, through the curl stand-in.
 func (s *stack) install(t *testing.T, hostname, key string) (string, bool) {
 	t.Helper()
-	block := docBlock(t, installerBlock)
-	for _, line := range []string{"host='<API hostname>'\n", "key='<public key line>'\n"} {
-		if strings.Count(block, line) != 1 {
-			t.Fatalf("docs/deploy.md's installer block has no %q line", line)
-		}
-	}
-	block = strings.Replace(block, "host='<API hostname>'", "host='"+hostname+"'", 1)
-	block = strings.Replace(block, "key='<public key line>'", "key='"+key+"'", 1)
+	block := "host='" + hostname + "'\nkey='" + key + "'\n" + docBlock(t, installDoc, installerBlock)
 	return run(t, block, s.env, "docker", "compose", "exec", "-T", "-e", "PATH=/opt/fetch:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"server", "bash", "-s")
 }
@@ -365,7 +354,7 @@ func (s *stack) mustInstall(t *testing.T, key string) string {
 	out, ok := s.install(t, host, key)
 	t.Logf("install ok=%v\n%s", ok, out)
 	if !ok {
-		t.Fatal("docs/deploy.md's installer block failed")
+		t.Fatal("docs/install.md's installer block failed")
 	}
 	return out
 }
@@ -399,7 +388,7 @@ func (s *stack) kept(t *testing.T) string {
 sha256sum frict.env secrets/* /home/frict-deploy/.ssh/authorized_keys`)
 }
 
-// up starts the stack and sets the deployment server up as docs/deploy.md does.
+// up starts the stack and sets the deployment server up as docs/install.md does.
 func up(t *testing.T) *stack {
 	t.Helper()
 	certs := t.TempDir()
@@ -426,7 +415,7 @@ func up(t *testing.T) *stack {
 	src, _ := installer(t)
 	s.serve(t, src)
 
-	out := s.workstation(t, docBlock(t, "On your workstation, make the deploy key:"))
+	out := s.workstation(t, docBlock(t, installDoc, "On your workstation, make the deploy key:"))
 	pub := regexp.MustCompile(`(?m)^ssh-ed25519 \S+ frict-deploy$`).FindString(out)
 	if pub == "" || strings.Contains(out, "PRIVATE KEY") {
 		t.Fatalf("the deploy key block printed %q, want the public key line and no private key", out)
@@ -532,9 +521,9 @@ func TestDeploy(t *testing.T) {
 	other := s.push(t, "frict-auth/other", unhealthyDir, "FROM scratch\n"+copyServer+"\n")
 
 	t.Run("the deploy user can't use docker, nor sudo but for the script", func(t *testing.T) {
-		check := s.server(t, docBlock(t, "Check the user's groups and sudo rights:"))
+		check := s.server(t, docBlock(t, installDoc, "Check the deploy user's groups and sudo rights:"))
 		if want := "frict-deploy\n    (root) NOPASSWD: /usr/local/bin/frict-deploy \"\""; check != want {
-			t.Errorf("docs/deploy.md's check printed\n%s\nwant\n%s", check, want)
+			t.Errorf("docs/install.md's check printed\n%s\nwant\n%s", check, want)
 		}
 		for _, c := range []struct{ cmd, refusal string }{
 			{"docker version", "permission denied"},
@@ -686,7 +675,7 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 		}
 	})
 
-	t.Run("a download that doesn't match docs/deploy.md runs nothing", func(t *testing.T) {
+	t.Run("a download that doesn't match docs/install.md runs nothing", func(t *testing.T) {
 		src, _ := installer(t)
 		before := s.snapshot(t) + s.installed(t) + s.kept(t)
 		s.serve(t, []byte(strings.Replace(string(src), "\n", "\ntouch /tmp/pwned\n", 1)))
@@ -703,7 +692,7 @@ docker logs --since "$since" frict-frict-server-1 2>&1 | grep -F event=device_si
 	t.Run("the installer refuses a missing, malformed or changed hostname", func(t *testing.T) {
 		before := s.snapshot(t) + s.installed(t) + s.kept(t)
 		for _, c := range []struct{ hostname, refusal string }{
-			{"", "want the API hostname first, lowercase, e.g. frict.example.org; got ''. Nothing changed."},
+			{"", "host: API hostname, e.g. frict.example.org"},
 			{"<API hostname>", "want the API hostname first"},
 			{"Frict.Example.org", "want the API hostname first"},
 			{"frict", "want the API hostname first"},
@@ -1094,7 +1083,7 @@ rm -rf "${old:?}"`)
 	})
 }
 
-// handSetup is docs/deploy.md's server setup before deploy/install.sh, run
+// handSetup is a server set up by hand before deploy/install.sh existed, run
 // from a directory holding deploy/.
 const handSetup = `(
 set -e
@@ -1114,29 +1103,35 @@ f=/srv/frict/secrets/duo-client-secret
 sudo test -e "$f" || openssl rand -hex 20 | sudo install -o 65532 -g 65532 -m 0400 /dev/stdin "$f"
 )`
 
-// docBlock returns the first bash block of docs/deploy.md after a line.
-func docBlock(t *testing.T, after string) string {
+// The docs whose blocks the tests run.
+const (
+	installDoc    = "docs/install.md"
+	operationsDoc = "docs/operations.md"
+)
+
+// docBlock returns the first bash block of doc after a line.
+func docBlock(t *testing.T, doc, after string) string {
 	t.Helper()
-	doc, err := os.ReadFile("../../docs/deploy.md")
+	text, err := os.ReadFile(filepath.Join("../..", doc))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, found := strings.Cut(string(doc), "\n"+after+"\n")
+	_, section, found := strings.Cut(string(text), "\n"+after+"\n")
 	if !found {
-		t.Fatalf("docs/deploy.md has no line %q", after)
+		t.Fatalf("%s has no line %q", doc, after)
 	}
 	_, block, found := strings.Cut(section, "```bash\n")
 	if !found {
-		t.Fatalf("docs/deploy.md has no bash block after %q", after)
+		t.Fatalf("%s has no bash block after %q", doc, after)
 	}
 	block, _, _ = strings.Cut(block, "```")
 	return block
 }
 
-// restoreCommands returns docs/deploy.md's restore commands for one backup.
+// restoreCommands returns docs/operations.md's restore commands for one backup.
 func restoreCommands(t *testing.T, backup string) string {
 	t.Helper()
-	return strings.NewReplacer("<backup>.tar", backup, "sudo ", "").Replace(docBlock(t, "## Restore"))
+	return "backup='" + backup + "'\n" + strings.ReplaceAll(docBlock(t, operationsDoc, "### Restore"), "sudo ", "")
 }
 
 // isSubset reports whether every element of a is in b.
