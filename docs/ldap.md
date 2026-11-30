@@ -19,15 +19,15 @@ setup; the test names are given with each rule below.
 | Provider `ldap` | the only LDAP provider; bind and search mode direct; code-based MFA support **off** |
 | Application `ldap` | bindings: group `ldap-login`, user `ldap-svc`, nothing else |
 | Stage `deny-ldap-svc` | Deny stage in the browser login flow, bound to user `ldap-svc` |
-| Outpost `ldap` | reaches Authentik at `http://server:9000`; LDAPS only, on the tailnet address |
+| Outpost `ldap` | reaches Authentik at `http://server:9000`; LDAPS only, on a private network |
 
 - The negated binding is evaluated against the user the flow identified, so
   only `ldap-svc` skips Frict. It names one user object: renaming or
   recreating that user makes its own binds fail, not anyone else's.
 - `ldap-login` is whichever group is bound to application `ldap`, and that
-  binding is the only thing that grants LDAP login. Prod binds the existing
-  `fremillen_linux_users` there; `fremillen_linux_sudoers` is its sudo group
-  (Sudo below).
+  binding is the only thing that grants LDAP login. An existing group works
+  in its place. The sudo group, `ldap-sudo` here, is a separate group (Sudo
+  below).
 - A user in `ldap-login` with no Frict device cannot bind
   (`TestLDAPUserWithoutDeviceCannotBind`). Enrollment happens in the browser.
 - Neither half of the service account's credentials works with the other's
@@ -47,13 +47,13 @@ setup; the test names are given with each rule below.
   (`TestLDAPCredentialsDontMix`).
 - No OTP over LDAP: code-based MFA support stays off and Frict is the only
   second factor.
-- Not in prod or e2e: instead of the user binding, `deny-ldap-svc` could
+- Untested alternative: instead of the user binding, `deny-ldap-svc` could
   take an expression policy
   `return request.user.type in ("service_account", "internal_service_account")`.
   Re-evaluated when the stage runs, `request.user` is the pending user
   (authentik `flows/markers.py`).
 
-## Authentik admin steps
+## Authentik admin steps (Authentik admin UI)
 
 In this order; each step can be checked and repeated. Names are those in the
 table.
@@ -71,7 +71,8 @@ table.
    `ldap-frict-validate`: device classes Duo only, not configured action
    *Deny*. Leave the browser flow's validation stage alone.
 4. **Group** `ldap-login` with the users who may log in over LDAP, or an
-   existing group of them (prod: `fremillen_linux_users`).
+   existing group of them. Group `ldap-sudo` holds those of them who may
+   also use sudo.
 5. **Flow** `ldap-bind`, designation Authentication, Behavior settings →
    Authentication **Require Outpost**. Create Identification Stage
    `ldap-identification` (user fields: Username only) and Password Stage
@@ -80,23 +81,26 @@ table.
    `ldap-password`, `ldap-frict-validate`, a user login stage. On the
    `ldap-frict-validate` binding: planned off, run on, then bind User
    `ldap-svc` with **Negate** on.
-6. **Certificate.** System → Certificates lists a keypair named after the
-   server's MagicDNS name. The deployment server's `tailscale cert` timer
-   writes it and the worker discovers it (hetzner-setup).
+6. **Certificate** for the outpost's hostname, e.g. `ldap.example.org`,
+   from a CA the clients already trust. Let's Encrypt's DNS-01 challenge
+   issues one for a name that resolves only privately (per Let's Encrypt
+   docs, untested). Add it under System → Certificates with its key.
 7. **Provider.** Applications → Providers → Create → LDAP Provider `ldap`:
    bind flow `ldap-bind`, unbind flow `default-invalidation-flow`, base DN,
-   certificate and TLS server name the MagicDNS name, bind mode and search
-   mode *Direct*, code-based MFA support **off**.
+   certificate and TLS server name the outpost's hostname, bind mode and
+   search mode *Direct*, code-based MFA support **off**.
 8. **Role** `ldap-search`: permission *Search full LDAP directory* on
    provider `ldap`, assigned to `ldap-svc`.
 9. **Application** `ldap` with provider `ldap`. Policy/Group/User Bindings:
    group `ldap-login`, user `ldap-svc`, nothing else.
 10. **Outpost** `ldap`: type LDAP, no integration, application `ldap`. Copy
-    the token from *View deployment info* into the deployment server's
-    `.env`. The compose service sets `AUTHENTIK_HOST=http://server:9000` and
-    no `AUTHENTIK_INSECURE`, which only applies to `https://`.
+    the token from *View deployment info* into the outpost container's
+    `AUTHENTIK_TOKEN`. Run the container in Authentik's compose project with
+    `AUTHENTIK_HOST=http://server:9000` and no `AUTHENTIK_INSECURE`, which
+    only applies to `https://`. Publish its LDAPS port 6636 as 636 on a
+    private network address only.
 
-Then on the deployment server: Frict's `FRICT_CHALLENGE_TTL` **≤ 85 s**
+Then on the Frict host: Frict's `FRICT_CHALLENGE_TTL` **≤ 85 s**
 (default 60 s). SSSD's PAM responder gives up at about 88–90 s.
 
 Check that a browser can't run `ldap-bind`
@@ -114,13 +118,16 @@ The answer has `"component": "ak-stage-access-denied"` and
 `"error_message": "Flow does not apply to current user."`. Binds from
 clients keep working (Check a new client, below).
 
-## SSSD client
+## SSSD client (each Linux client)
 
 On Ubuntu:
 
 ```bash
+(
+set -e
 sudo apt install sssd-ldap sssd-tools libpam-sss libnss-sss
 sudo pam-auth-update --enable sss mkhomedir
+)
 ```
 
 `/etc/nsswitch.conf` needs `sss` on its `passwd:` and `group:` lines; the
@@ -130,9 +137,9 @@ The blocks below read their values from these variables, set once per shell:
 
 ```bash
 {
-read -rp 'Outpost MagicDNS name: ' LDAP_HOST
-read -rp 'Base DN of provider ldap: ' LDAP_BASE_DN
-read -rp 'Sudo group (prod: fremillen_linux_sudoers): ' SUDO_GROUP
+read -rp 'Outpost hostname (e.g. ldap.example.org): ' LDAP_HOST
+read -rp 'Base DN of provider ldap (e.g. dc=example,dc=org): ' LDAP_BASE_DN
+read -rp 'Sudo group (e.g. ldap-sudo): ' SUDO_GROUP
 read -rp 'LDAP user to test with: ' LDAP_USER
 }
 ```
@@ -195,7 +202,7 @@ read, and `id` says `no such user`. SSSD 2.12 (Ubuntu 26.04) doesn't start
 |---|---|
 | `ldap_opt_timeout = 90` | The user's bind waits for the push. At the 8 s default SSSD gives up on the bind, binds again and pushes again: 10–11 pushes per login and the login fails (`TestSSSDDefaultTimeoutsLosePush`). |
 | `cache_credentials = false` | Cached credentials would log in with the password alone while Authentik is unreachable. |
-| `ldaps://` + `ldap_tls_reqcert = demand` | The certificate is Let's Encrypt, so the system CA bundle verifies it; no CA file to hand out. The name resolves only on the tailnet. |
+| `ldaps://` + `ldap_tls_reqcert = demand` | The system CA bundle verifies the certificate; no CA file to hand out. A private CA instead needs `ldap_tls_cacert` on each client, as in `e2e/sssd/sssd.conf`. |
 | `access_provider = permit` | Authentik decides who may log in: the group bound to application `ldap`. |
 | `ldap_default_bind_dn` | `ldap-svc` searches for users and groups with its password alone (`TestLDAPSvcBindsWithPasswordOnly`). |
 | no `ldap_group_search_base` | Authentik puts each user's primary group (gid = uid) under `ou=virtual-groups`, so restricting groups to `ou=groups` leaves it nameless: `id` prints `cannot find name for group ID` (`TestSSSDNamesPrimaryGroup`). |
@@ -222,9 +229,9 @@ sudo grep -rH '^[^#]' /etc/sudoers.d/
 )
 ```
 
-For prod the rule reads `%fremillen_linux_sudoers ALL=(ALL:ALL) ALL`. The
-last command lists every rule in `/etc/sudoers.d`: delete any file left from
-earlier LDAP attempts, such as one granting sudo to the whole login group.
+For group `ldap-sudo` the rule reads `%ldap-sudo ALL=(ALL:ALL) ALL`. The
+last command lists every rule in `/etc/sudoers.d`: delete any other file
+granting sudo to LDAP users, such as one for the whole login group.
 
 Every `sudo` its timestamp doesn't cover sends a push.
 
@@ -235,28 +242,25 @@ Every `sudo` its timestamp doesn't cover sends a push.
 - After the password, PAM waits silently for the push; there is no "check
   your phone" prompt. Approve within the push expiry.
 - Keep a local break-glass account on every client for when Authentik, Frict,
-  the phone or the tailnet is unavailable: an SSH key on servers, a local
+  the phone or the network is unavailable: an SSH key on servers, a local
   password for the console on desktops and laptops.
 
 ### Network and offline use
 
-LDAPS is reachable only on the tailnet, and `cache_credentials = false` means
-SSSD never logs anyone in without reaching the outpost. So:
-
-- Every client is on the tailnet with key expiry disabled: admin console →
-  Machines → the machine's menu → Disable key expiry. A device tagged when it
-  authenticates starts with expiry disabled; check the Machines page anyway.
-  Tags are for unattended machines such as servers, not ones people use.
-- A laptop with no network, or with Tailscale down, cannot log in an LDAP
-  user. Its user logs in with the local break-glass account until it is back
-  online.
+Restrict port 636 to your private network. With `cache_credentials = false`,
+SSSD never logs anyone in without reaching the outpost, so a client off that
+network, such as a laptop offline or with its VPN down, cannot log in an LDAP
+user. Its user logs in with the local break-glass account until it is back.
 
 ### Check a new client
 
 The checks need two more packages:
 
 ```bash
+(
+set -e
 sudo apt install ldap-utils pamtester
+)
 ```
 
 1. The user and their primary group resolve, with no `cannot find name for
