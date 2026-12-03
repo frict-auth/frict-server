@@ -198,16 +198,20 @@ stdin only, never as an argument or environment variable.
 | I didn't start this | `"result": "deny", "status": "fraud"` | 1 |
 | No answer | `"result": "deny", "status": "timeout"`, after the TTL | 1 |
 | Paused or capped | `"result": "deny", "status": "locked_out"`, at once, no push | 1 |
-| App below `FRICT_MIN_APP_VERSION` | `"result": "deny", "status": "deny"`, "Frict on the phone is out of date…" | 1 |
+| App below its platform's minimum version | `"result": "deny", "status": "deny"`, "Frict on the phone is out of date…" | 1 |
 | Device unknown to frict-server | `frict-test-push: Received 400 Invalid request parameters: user_id` | 1 |
 | Wrong client secret | `frict-test-push: Received 401 Invalid signature in request credentials` | 1 |
 | No device, or several and no `pick` | the device list and `Set pick to one of these and run again.` | 1 |
 
 ## Minimum app version
 
-Raise `FRICT_MIN_APP_VERSION` only once the new app is on Google Play:
-until a phone updates, its user can't sign in with Frict
-([device-protocol.md](device-protocol.md#app-version)).
+Each platform has its own minimum: `FRICT_MIN_APP_VERSION_ANDROID`
+(versionCode) and `FRICT_MIN_APP_VERSION_IOS` (CFBundleVersion). Raise one
+only once that version is on Google Play or the App Store: until a phone
+updates, its user can't sign in with Frict
+([device-protocol.md](device-protocol.md#app-version)). frict-server
+refuses to start while `FRICT_MIN_APP_VERSION` is set, since it names no
+platform.
 
 ## Remove stale devices
 

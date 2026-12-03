@@ -231,7 +231,7 @@ func enrolling(t *testing.T) *Store {
 }
 
 func device(key string, at time.Time) Device {
-	return Device{DeviceKey: []byte("dk-" + key), ApprovalKey: []byte("ak-" + key), Attestation: []byte(`{"k":"` + key + `"}`), FID: "fid-" + key, EnrolledAt: at}
+	return Device{DeviceKey: []byte("dk-" + key), ApprovalKey: []byte("ak-" + key), Attestation: []byte(`{"k":"` + key + `"}`), FID: "fid-" + key, EnrolledAt: at, Platform: Android}
 }
 
 func TestCreateEnrollmentStoresOnlyCodeHash(t *testing.T) {
@@ -735,47 +735,52 @@ func TestApprovalDoesNotResetNotMeCount(t *testing.T) {
 }
 
 // TestAppVersion: enrollment stores the version the phone sent, the latest
-// one replaces it, and a device below MinAppVersion gets no push: nothing is
-// stored and no counter moves. A device at the minimum, or any device with
-// no minimum, is pushed.
+// one replaces it, and a device below its platform's minimum gets no push:
+// nothing is stored and no counter moves. A device at its minimum, or any
+// device with no minimum, is pushed.
 func TestAppVersion(t *testing.T) {
 	s := enrolling(t)
 	ctx := context.Background()
-	d := device(aliceID, t0)
-	d.AppVersion = 1000
-	if _, err := s.Enroll(ctx, aliceCode, aliceID, d); err != nil {
-		t.Fatal(err)
+	for _, u := range []struct {
+		id, code string
+		platform Platform
+	}{{aliceID, aliceCode, Android}, {bobID, bobCode, IOS}} {
+		d := device(u.id, t0)
+		d.AppVersion, d.Platform = 1000, u.platform
+		if _, err := s.Enroll(ctx, u.code, u.id, d); err != nil {
+			t.Fatal(err)
+		}
 	}
-	versionOf := func() int {
+	deviceOf := func(id string) Device {
 		t.Helper()
-		d, err := s.DeviceOf(ctx, aliceID)
+		d, err := s.DeviceOf(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return d.AppVersion
+		return d
 	}
-	if got := versionOf(); got != 1000 {
-		t.Fatalf("app version after enroll = %d, want 1000", got)
+	if a, b := deviceOf(aliceID), deviceOf(bobID); a.AppVersion != 1000 || a.Platform != Android || b.Platform != IOS {
+		t.Fatalf("after enroll: alice %d %s, bob %s; want 1000 android, ios", a.AppVersion, a.Platform, b.Platform)
 	}
 	if err := s.SetAppVersion(ctx, aliceID, 999); err != nil {
 		t.Fatal(err)
 	}
-	if got := versionOf(); got != 999 {
+	if got := deviceOf(aliceID).AppVersion; got != 999 {
 		t.Fatalf("app version after SetAppVersion = %d, want 999", got)
 	}
 
-	push := func(b byte, min int) Lock {
+	push := func(user string, b byte, min MinAppVersions) Lock {
 		t.Helper()
 		lim := noLimits
-		lim.MinAppVersion = min
-		lock, err := s.StartPush(ctx, Challenge{ID: challengeID(b), UserID: aliceID, CreatedAt: t0, ExpiresAt: t0.Add(time.Minute)}, lim)
+		lim.MinAppVersions = min
+		lock, err := s.StartPush(ctx, Challenge{ID: challengeID(b), UserID: user, CreatedAt: t0, ExpiresAt: t0.Add(time.Minute)}, lim)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return lock
 	}
-	if lock := push(1, 1000); lock != LockOutdated {
-		t.Fatalf("push to version 999 with minimum 1000: %q, want outdated", lock)
+	if lock := push(aliceID, 1, MinAppVersions{Android: 1000}); lock != LockOutdated {
+		t.Fatalf("push to Android 999 with Android minimum 1000: %q, want outdated", lock)
 	}
 	var pushes int
 	if err := s.db.QueryRow(`SELECT pushes_since_success FROM users WHERE user_id = ?`, aliceID).Scan(&pushes); err != nil {
@@ -784,11 +789,50 @@ func TestAppVersion(t *testing.T) {
 	if n := rowsOf(t, s, "challenges", aliceID); n != 0 || pushes != 0 {
 		t.Fatalf("refused push left %d challenges and %d pushes counted", n, pushes)
 	}
-	if lock := push(2, 999); lock != Unlocked {
-		t.Fatalf("push to version 999 with minimum 999: %q, want unlocked", lock)
+	if lock := push(aliceID, 2, MinAppVersions{Android: 999, IOS: 2000}); lock != Unlocked {
+		t.Fatalf("push to Android 999 with Android minimum 999, iOS 2000: %q, want unlocked", lock)
 	}
-	if lock := push(3, 0); lock != Unlocked {
+	if lock := push(aliceID, 3, MinAppVersions{}); lock != Unlocked {
 		t.Fatalf("push with no minimum: %q, want unlocked", lock)
+	}
+	if lock := push(bobID, 4, MinAppVersions{Android: 2000, IOS: 1000}); lock != Unlocked {
+		t.Fatalf("push to iOS 1000 with iOS minimum 1000, Android 2000: %q, want unlocked", lock)
+	}
+	if lock := push(bobID, 5, MinAppVersions{IOS: 1001}); lock != LockOutdated {
+		t.Fatalf("push to iOS 1000 with iOS minimum 1001: %q, want outdated", lock)
+	}
+}
+
+// TestMigrationKeepsDevicesAsAndroid: a device enrolled before platforms
+// were recorded is Android.
+func TestMigrationKeepsDevicesAsAndroid(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "frict.db")
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v5, err := os.ReadFile(goldenPath(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{string(v5),
+		`INSERT INTO users (user_id, username, created_at) VALUES ('` + aliceID + `', 'alice', 1)`,
+		`INSERT INTO devices (user_id, device_key, approval_key, attestation, fid, enrolled_at, app_version) VALUES ('` + aliceID + `', x'01', x'02', x'03', 'fid', 1, 1000)`,
+		`PRAGMA user_version = 5`,
+	} {
+		if _, err := old.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d, err := s.DeviceOf(context.Background(), aliceID)
+	if err != nil || d.Platform != Android || d.AppVersion != 1000 {
+		t.Fatalf("migrated device: %+v, %v; want android at 1000", d, err)
 	}
 }
 

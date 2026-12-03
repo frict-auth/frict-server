@@ -55,7 +55,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 	defaults := sg(func(*server.Safeguards) {})
 	want := func(listen string, ttl time.Duration, s server.Safeguards) config {
-		return config{listen, "api.frict.app", "DIXXXX", "/secrets/duo-client-secret", "/data/frict.db", ttl, s, server.LoopbackProxies, fcmConfig{}, strictAttestation, 0}
+		return config{listen, "api.frict.app", "DIXXXX", "/secrets/duo-client-secret", "/data/frict.db", ttl, s, server.LoopbackProxies, fcmConfig{}, strictAttestation, store.MinAppVersions{}, appAttestConfig{}}
 	}
 	withAttestation := func(edit func(*attestConfig)) config {
 		c := want(":8080", 60*time.Second, defaults)
@@ -70,6 +70,16 @@ func TestLoadConfig(t *testing.T) {
 		for _, p := range ps {
 			c.TrustedProxies = append(c.TrustedProxies, netip.MustParsePrefix(p))
 		}
+		return c
+	}
+	withMin := func(m store.MinAppVersions) config {
+		c := want(":8080", 60*time.Second, defaults)
+		c.MinAppVersions = m
+		return c
+	}
+	withAppAttest := func(a appAttestConfig) config {
+		c := want(":8080", 60*time.Second, defaults)
+		c.AppAttest = a
 		return c
 	}
 	withFCM := func(c config) config { c.FCM = fcmConfig{"frict-test", "/secrets/fcm-sa.json"}; return c }
@@ -130,13 +140,28 @@ func TestLoadConfig(t *testing.T) {
 			withAttestation(func(a *attestConfig) { a.SigningCerts = append(debugCert, otherCert...) }), ""},
 		{"signing cert SHA-1", with("FRICT_APP_SIGNING_CERTS", "39:A8:54:E1:B2:D8:39:B5:96:0C:4D:95:52:B2:7E:9A:18:C0:50:5E"), config{}, "FRICT_APP_SIGNING_CERTS"},
 		{"signing cert not hex", with("FRICT_APP_SIGNING_CERTS", strings.Repeat("zz", 32)), config{}, "FRICT_APP_SIGNING_CERTS"},
-		{"min app version", with("FRICT_MIN_APP_VERSION", "1000"), func() config { c := want(":8080", 60*time.Second, defaults); c.MinAppVersion = 1000; return c }(), ""},
-		{"min app version 0 is none", with("FRICT_MIN_APP_VERSION", "0"), want(":8080", 60*time.Second, defaults), ""},
-		{"min app version largest", with("FRICT_MIN_APP_VERSION", "2100000000"), func() config { c := want(":8080", 60*time.Second, defaults); c.MinAppVersion = 2100000000; return c }(), ""},
-		{"min app version above Play's largest", with("FRICT_MIN_APP_VERSION", "2100000001"), config{}, "FRICT_MIN_APP_VERSION"},
-		{"min app version negative", with("FRICT_MIN_APP_VERSION", "-1"), config{}, "FRICT_MIN_APP_VERSION"},
-		{"min app version not a number", with("FRICT_MIN_APP_VERSION", "1.2.0"), config{}, "FRICT_MIN_APP_VERSION"},
-		{"min app version with space", with("FRICT_MIN_APP_VERSION", " 1000"), config{}, "FRICT_MIN_APP_VERSION"},
+		{"min app version android", with("FRICT_MIN_APP_VERSION_ANDROID", "1000"), withMin(store.MinAppVersions{Android: 1000}), ""},
+		{"min app version ios", with("FRICT_MIN_APP_VERSION_IOS", "7"), withMin(store.MinAppVersions{IOS: 7}), ""},
+		{"min app versions both", func() map[string]string {
+			m := with("FRICT_MIN_APP_VERSION_ANDROID", "1000")
+			m["FRICT_MIN_APP_VERSION_IOS"] = "2100000000"
+			return m
+		}(), withMin(store.MinAppVersions{Android: 1000, IOS: 2100000000}), ""},
+		{"min app version 0 is none", with("FRICT_MIN_APP_VERSION_ANDROID", "0"), want(":8080", 60*time.Second, defaults), ""},
+		{"min app version above Play's largest", with("FRICT_MIN_APP_VERSION_ANDROID", "2100000001"), config{}, "FRICT_MIN_APP_VERSION_ANDROID"},
+		{"min app version negative", with("FRICT_MIN_APP_VERSION_IOS", "-1"), config{}, "FRICT_MIN_APP_VERSION_IOS"},
+		{"min app version not a number", with("FRICT_MIN_APP_VERSION_IOS", "1.2.0"), config{}, "FRICT_MIN_APP_VERSION_IOS"},
+		{"min app version with space", with("FRICT_MIN_APP_VERSION_ANDROID", " 1000"), config{}, "FRICT_MIN_APP_VERSION_ANDROID"},
+		{"unsplit min app version refused", with("FRICT_MIN_APP_VERSION", "1000"), config{}, "FRICT_MIN_APP_VERSION is set: remove it and set FRICT_MIN_APP_VERSION_ANDROID and FRICT_MIN_APP_VERSION_IOS instead"},
+		{"unsplit min app version 0 refused", with("FRICT_MIN_APP_VERSION", "0"), config{}, "FRICT_MIN_APP_VERSION_ANDROID and FRICT_MIN_APP_VERSION_IOS"},
+		{"ios app ids", with("FRICT_IOS_APP_IDS", "ABCDE12345.app.frict.ios, ABCDE12345.app.frict-dev.ios"),
+			withAppAttest(appAttestConfig{AppIDs: []string{"ABCDE12345.app.frict.ios", "ABCDE12345.app.frict-dev.ios"}}), ""},
+		{"ios app id without team", with("FRICT_IOS_APP_IDS", "app.frict.ios"), config{}, "FRICT_IOS_APP_IDS"},
+		{"ios app id lowercase team", with("FRICT_IOS_APP_IDS", "abcde12345.app.frict.ios"), config{}, "FRICT_IOS_APP_IDS"},
+		{"ios app ids empty item", with("FRICT_IOS_APP_IDS", "ABCDE12345.app.frict.ios,"), config{}, "FRICT_IOS_APP_IDS"},
+		{"app attest production", with("FRICT_APP_ATTEST_ENV", "production"), want(":8080", 60*time.Second, defaults), ""},
+		{"app attest development", with("FRICT_APP_ATTEST_ENV", "development"), withAppAttest(appAttestConfig{Development: true}), ""},
+		{"app attest garbled", with("FRICT_APP_ATTEST_ENV", "dev"), config{}, "FRICT_APP_ATTEST_ENV"},
 		{"all missing named", map[string]string{}, config{}, "FRICT_API_HOSTNAME, FRICT_CLIENT_ID, FRICT_CLIENT_SECRET_FILE, FRICT_DB_PATH"},
 	}
 	for _, tc := range tests {
@@ -444,6 +469,35 @@ func TestRunLogsAttestationMode(t *testing.T) {
 	}
 }
 
+func TestRunLogsAppAttest(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		cfg   appAttestConfig
+		want  []string
+		never []string
+	}{
+		{"unset", appAttestConfig{}, []string{`msg="app attest" environment=production app_ids=""`, `level=WARN msg="FRICT_IOS_APP_IDS is empty: every iOS enrollment is refused"`}, []string{"development"}},
+		{"app IDs", appAttestConfig{AppIDs: []string{"ABCDE12345.app.frict.ios", "ABCDE12345.app.frict.beta"}}, []string{`msg="app attest" environment=production app_ids=ABCDE12345.app.frict.ios,ABCDE12345.app.frict.beta`}, []string{"FRICT_IOS_APP_IDS is empty", "development"}},
+		{"development", appAttestConfig{Development: true}, []string{`msg="app attest" environment=development`, `level=WARN msg="FRICT_APP_ATTEST_ENV is development: development App Attest keys and development-signed apps can enroll"`}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := testConfig(t, "s3cret")
+			cfg.AppAttest = c.cfg
+			log := startupLog(t, cfg, "msg=listening")
+			for _, w := range c.want {
+				if !strings.Contains(log, w) {
+					t.Errorf("startup log lacks %q:\n%s", w, log)
+				}
+			}
+			for _, n := range c.never {
+				if strings.Contains(log, n) {
+					t.Errorf("startup log has %q:\n%s", n, log)
+				}
+			}
+		})
+	}
+}
+
 func TestRunRejectsBadFCMKey(t *testing.T) {
 	dir := t.TempDir()
 	userCreds := filepath.Join(dir, "user.json")
@@ -495,7 +549,7 @@ func TestRunPrunesAtStartup(t *testing.T) {
 	if err := st.CreateEnrollment(ctx, "DUAAAAAAAAAAAAAAAAAAAAAAAAAA", "alice", "CODE", now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Enroll(ctx, "CODE", "DUAAAAAAAAAAAAAAAAAAAAAAAAAA", store.Device{DeviceKey: []byte{1}, ApprovalKey: []byte{2}, Attestation: []byte("{}"), EnrolledAt: now}); err != nil {
+	if _, err := st.Enroll(ctx, "CODE", "DUAAAAAAAAAAAAAAAAAAAAAAAAAA", store.Device{DeviceKey: []byte{1}, ApprovalKey: []byte{2}, Attestation: []byte("{}"), EnrolledAt: now, Platform: store.Android}); err != nil {
 		t.Fatal(err)
 	}
 	for _, u := range []struct {

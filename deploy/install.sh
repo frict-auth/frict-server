@@ -292,6 +292,8 @@ services:
       FRICT_TRUSTED_PROXIES: 10.231.0.1
       # Only Google-rooted hardware keys enroll; frict.env can't relax it.
       FRICT_ATTESTATION: strict
+      # Only production App Attest keys of distributed iOS apps enroll; frict.env can't relax it.
+      FRICT_APP_ATTEST_ENV: production
     ports:
       - 127.0.0.1:8081:8080
     volumes:
@@ -316,15 +318,17 @@ networks:
 FRICT_INSTALL_EOF
 cat >"$dir/frict.env.example" <<'FRICT_INSTALL_EOF'
 # frict-server's configuration. cmd/frict-server/main.go documents each variable.
-# compose.yaml sets FRICT_LISTEN, FRICT_DB_PATH, FRICT_CLIENT_SECRET_FILE, FRICT_TRUSTED_PROXIES and FRICT_ATTESTATION; its values win over this file.
+# compose.yaml sets FRICT_LISTEN, FRICT_DB_PATH, FRICT_CLIENT_SECRET_FILE, FRICT_TRUSTED_PROXIES, FRICT_ATTESTATION and FRICT_APP_ATTEST_ENV; its values win over this file.
 
 # Needed now: the API hostname typed into Authentik's Duo stage. The installer sets it from its first argument.
 FRICT_API_HOSTNAME=
 # Needed now: the client ID typed into Authentik's Duo stage, with the secret in /srv/frict/secrets/duo-client-secret. The installer generates it.
 FRICT_CLIENT_ID=
 
-# Needed to enroll phones: the app's signing certificate SHA-256 digests from Play Console, comma-separated (docs/install.md). Empty refuses every enrollment.
+# Needed to enroll Android phones: the app's signing certificate SHA-256 digests from Play Console, comma-separated (docs/install.md). Empty refuses every Android enrollment.
 #FRICT_APP_SIGNING_CERTS=
+# Needed to enroll iPhones: the iOS app's App IDs, TEAMID.bundleid, comma-separated (docs/install.md). Empty refuses every iOS enrollment.
+#FRICT_IOS_APP_IDS=
 
 # For push: the Firebase project to push through. Set both FCM lines or neither.
 #FRICT_FCM_PROJECT_ID=
@@ -343,7 +347,9 @@ FRICT_CLIENT_ID=
 #FRICT_NOT_ME_WINDOW=60m
 # Optional, default 30m: how long the pause lasts.
 #FRICT_PAUSE=30m
-# Optional, default 0: the least app versionCode served; older apps are asked to update. Raise it only once that version is on Play.
-#FRICT_MIN_APP_VERSION=0
+# Optional, default 0: the least Android app versionCode served; older apps are asked to update. Raise it only once that version is on Google Play.
+#FRICT_MIN_APP_VERSION_ANDROID=0
+# Optional, default 0: the least iOS app build number (CFBundleVersion) served; older apps are asked to update. Raise it only once that build is on the App Store.
+#FRICT_MIN_APP_VERSION_IOS=0
 FRICT_INSTALL_EOF
 bash "$dir/setup.sh" "$@"

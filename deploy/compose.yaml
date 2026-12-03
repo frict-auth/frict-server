@@ -19,6 +19,8 @@ services:
       FRICT_TRUSTED_PROXIES: 10.231.0.1
       # Only Google-rooted hardware keys enroll; frict.env can't relax it.
       FRICT_ATTESTATION: strict
+      # Only production App Attest keys of distributed iOS apps enroll; frict.env can't relax it.
+      FRICT_APP_ATTEST_ENV: production
     ports:
       - 127.0.0.1:8081:8080
     volumes:
