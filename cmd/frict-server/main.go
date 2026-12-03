@@ -17,21 +17,27 @@
 //	FRICT_TRUSTED_PROXIES     comma-separated addresses or CIDR prefixes whose X-Forwarded-For and X-Real-IP name the client (default 127.0.0.0/8,::1)
 //	FRICT_FCM_PROJECT_ID      Firebase project to push through
 //	FRICT_FCM_CREDENTIALS_FILE  that project's FCM sender service-account key (JSON)
-//	FRICT_APP_SIGNING_CERTS   comma-separated SHA-256 digests of the app's signing certificates, hex, colons optional; empty refuses every enrollment
-//	FRICT_APP_PACKAGES        comma-separated application IDs the app may have (default app.frict.android)
-//	FRICT_ATTESTATION         "strict" (default) or "emulator"; any other value is strict
-//	FRICT_MIN_APP_VERSION     least app versionCode served, from 0 to 2100000000; 0 (default) serves any
+//	FRICT_APP_SIGNING_CERTS   comma-separated SHA-256 digests of the Android app's signing certificates, hex, colons optional; empty refuses every Android enrollment
+//	FRICT_APP_PACKAGES        comma-separated application IDs the Android app may have (default app.frict.android)
+//	FRICT_ATTESTATION         Android attestation: "strict" (default) or "emulator"; any other value is strict
+//	FRICT_IOS_APP_IDS         comma-separated App IDs of the iOS app, TEAMID.bundleid; empty refuses every iOS enrollment
+//	FRICT_APP_ATTEST_ENV      "production" (default) or "development", which also accepts development App Attest keys and development-signed apps
+//	FRICT_MIN_APP_VERSION_ANDROID  least Android app versionCode served, from 0 to 2100000000; 0 (default) serves any
+//	FRICT_MIN_APP_VERSION_IOS      least iOS app CFBundleVersion served, likewise
+//
+// FRICT_MIN_APP_VERSION is refused: it doesn't say which platform it is for.
 //
 // Strict attestation requires each key's chain to end in a Google root, every
 // certificate below the root valid, none on Google's revocation list, and
 // the keys in TEE or StrongBox. "emulator" accepts any root and software keys
-// and skips validity and revocation, for emulators in e2e tests only.
+// and skips validity and revocation, for emulators in e2e tests only. iOS
+// enrollments always need App Attest under Apple's root.
 //
 // Durations are Go durations in whole seconds. docs/design.md Safeguards
 // gives the reason for each default.
 //
-// A phone below FRICT_MIN_APP_VERSION, or sending no version, is answered
-// 426 and gets no pushes (docs/device-protocol.md).
+// A phone below its platform's minimum version, or sending no version, is
+// answered 426 and gets no pushes (docs/device-protocol.md).
 //
 // Push is on only when both FRICT_FCM_* are set; with neither, the server
 // sends no pushes and devices find challenges by polling.
@@ -55,11 +61,13 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/frict-auth/frict-server/internal/appattest"
 	"github.com/frict-auth/frict-server/internal/attest"
 	"github.com/frict-auth/frict-server/internal/duosig"
 	"github.com/frict-auth/frict-server/internal/push"
@@ -113,8 +121,19 @@ type config struct {
 	TrustedProxies   []netip.Prefix
 	FCM              fcmConfig
 	Attestation      attestConfig
-	MinAppVersion    int
+	MinAppVersions   store.MinAppVersions
+	AppAttest        appAttestConfig
 }
+
+// appAttestConfig configures iOS enrollment.
+type appAttestConfig struct {
+	AppIDs      []string
+	Development bool
+}
+
+// appIDPattern is an App ID: a 10-character App ID prefix (the team ID),
+// a period, and a bundle ID.
+var appIDPattern = regexp.MustCompile(`^[A-Z0-9]{10}\.[A-Za-z0-9.-]+$`)
 
 type attestConfig struct {
 	Mode attest.Mode
@@ -131,6 +150,9 @@ type fcmConfig struct {
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
+	if getenv("FRICT_MIN_APP_VERSION") != "" {
+		return config{}, errors.New("FRICT_MIN_APP_VERSION is set: remove it and set FRICT_MIN_APP_VERSION_ANDROID and FRICT_MIN_APP_VERSION_IOS instead")
+	}
 	c := config{
 		Listen:           getenv("FRICT_LISTEN"),
 		APIHostname:      getenv("FRICT_API_HOSTNAME"),
@@ -157,7 +179,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}{
 		{"FRICT_PUSH_CAP", &c.Safeguards.PushCap, 1, math.MaxInt32},
 		{"FRICT_NOT_ME_COUNT", &c.Safeguards.NotMeCount, 1, math.MaxInt32},
-		{"FRICT_MIN_APP_VERSION", &c.MinAppVersion, 0, server.MaxAppVersion},
+		{"FRICT_MIN_APP_VERSION_ANDROID", &c.MinAppVersions.Android, 0, server.MaxAppVersion},
+		{"FRICT_MIN_APP_VERSION_IOS", &c.MinAppVersions.IOS, 0, server.MaxAppVersion},
 	} {
 		if v := getenv(n.name); v != "" {
 			i, err := strconv.Atoi(v)
@@ -219,6 +242,21 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("FRICT_APP_SIGNING_CERTS: %w: want SHA-256 digests as Play Console shows them, comma-separated", err)
 		}
 		c.Attestation.SigningCerts = certs
+	}
+	if v := getenv("FRICT_IOS_APP_IDS"); v != "" {
+		for _, id := range strings.Split(v, ",") {
+			if id = strings.TrimSpace(id); !appIDPattern.MatchString(id) {
+				return config{}, fmt.Errorf("FRICT_IOS_APP_IDS=%q: %q is not an App ID: want TEAMID.bundleid, comma-separated", v, id)
+			}
+			c.AppAttest.AppIDs = append(c.AppAttest.AppIDs, id)
+		}
+	}
+	switch v := getenv("FRICT_APP_ATTEST_ENV"); v {
+	case "", string(appattest.Production):
+	case string(appattest.Development):
+		c.AppAttest.Development = true
+	default:
+		return config{}, fmt.Errorf("FRICT_APP_ATTEST_ENV=%q: want production or development", v)
 	}
 	var missing []string
 	for _, req := range []struct{ name, value string }{
@@ -354,7 +392,8 @@ func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) err
 	}()
 
 	att := attestVerifier(cfg.Attestation)
-	h := server.New(v, st, cfg.ChallengeTTL, cfg.Safeguards, cfg.TrustedProxies, sender, att, cfg.MinAppVersion, log)
+	appAtt := &appattest.Verifier{Roots: appattest.AppleRoots(), AppIDs: cfg.AppAttest.AppIDs, AllowDevelopment: cfg.AppAttest.Development}
+	h := server.New(v, st, cfg.ChallengeTTL, cfg.Safeguards, cfg.TrustedProxies, sender, att, appAtt, cfg.MinAppVersions, log)
 	defer h.Close()
 	srv := &http.Server{
 		Handler:           h.Handler(),
@@ -367,8 +406,9 @@ func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) err
 		"push_cap", cfg.Safeguards.PushCap, "push_cooldown", cfg.Safeguards.PushCooldown.String(),
 		"not_me_count", cfg.Safeguards.NotMeCount, "not_me_window", cfg.Safeguards.NotMeWindow.String(),
 		"pause", cfg.Safeguards.Pause.String(), "trusted_proxies", fmt.Sprint(cfg.TrustedProxies),
-		"min_app_version", cfg.MinAppVersion)
+		"min_app_version_android", cfg.MinAppVersions.Android, "min_app_version_ios", cfg.MinAppVersions.IOS)
 	logAttestation(cfg.Attestation, log)
+	logAppAttest(cfg.AppAttest, log)
 	if sender == nil {
 		log.Warn("push disabled: FRICT_FCM_PROJECT_ID and FRICT_FCM_CREDENTIALS_FILE are unset; devices find challenges only by polling")
 	} else {
@@ -421,6 +461,20 @@ func logAttestation(cfg attestConfig, log *slog.Logger) {
 	}
 	if len(cfg.SigningCerts) == 0 {
 		log.Warn("FRICT_APP_SIGNING_CERTS is empty: every enrollment is refused")
+	}
+}
+
+func logAppAttest(cfg appAttestConfig, log *slog.Logger) {
+	env := appattest.Production
+	if cfg.Development {
+		env = appattest.Development
+	}
+	log.Info("app attest", "environment", string(env), "app_ids", strings.Join(cfg.AppIDs, ","))
+	if cfg.Development {
+		log.Warn("FRICT_APP_ATTEST_ENV is development: development App Attest keys and development-signed apps can enroll")
+	}
+	if len(cfg.AppIDs) == 0 {
+		log.Warn("FRICT_IOS_APP_IDS is empty: every iOS enrollment is refused")
 	}
 }
 

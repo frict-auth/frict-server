@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/frict-auth/frict-server/internal/appattest"
 	"github.com/frict-auth/frict-server/internal/attest"
 	"github.com/frict-auth/frict-server/internal/devicesig"
 	"github.com/frict-auth/frict-server/internal/duosig"
@@ -81,9 +83,10 @@ type Server struct {
 	trusted      []netip.Prefix
 	sender       push.Sender
 	attest       *attest.Verifier
-	// minAppVersion is the least app versionCode served; 0 serves any.
-	minAppVersion int
-	log           *slog.Logger
+	appAttest    *appattest.Verifier
+	// minAppVersions are the least app versions served per platform.
+	minAppVersions store.MinAppVersions
+	log            *slog.Logger
 
 	pushes sync.WaitGroup
 
@@ -95,10 +98,11 @@ type Server struct {
 // creates them. challengeTTL is whole seconds, since the store keeps
 // timestamps in seconds. Forwarding headers name the client only on
 // requests from a trusted proxy. A nil sender sends no pushes: devices poll.
-// att checks each enrollment's key attestations. Devices whose app is older
-// than minAppVersion are asked to update; 0 asks none.
-func New(v duosig.Verifier, st Store, challengeTTL time.Duration, sg Safeguards, trusted []netip.Prefix, sender push.Sender, att *attest.Verifier, minAppVersion int, log *slog.Logger) *Server {
-	return &Server{verifier: v, store: st, challengeTTL: challengeTTL, safeguards: sg, trusted: trusted, sender: sender, attest: att, minAppVersion: minAppVersion, log: log, answered: map[string]chan struct{}{}}
+// att checks each Android enrollment's key attestations, appAtt each iOS
+// enrollment's App Attest objects. Devices whose app is older than their
+// platform's minimum are asked to update.
+func New(v duosig.Verifier, st Store, challengeTTL time.Duration, sg Safeguards, trusted []netip.Prefix, sender push.Sender, att *attest.Verifier, appAtt *appattest.Verifier, minAppVersions store.MinAppVersions, log *slog.Logger) *Server {
+	return &Server{verifier: v, store: st, challengeTTL: challengeTTL, safeguards: sg, trusted: trusted, sender: sender, attest: att, appAttest: appAtt, minAppVersions: minAppVersions, log: log, answered: map[string]chan struct{}{}}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -229,11 +233,14 @@ func codeFromLink(link string) (string, bool) {
 	return code, code != ""
 }
 
+// enrollRequest carries exactly one of Attestation (Android) and AppAttest
+// (iOS).
 type enrollRequest struct {
 	ActivationCode string          `json:"activation_code"`
 	DeviceKey      string          `json:"device_key"`
 	ApprovalKey    string          `json:"approval_key"`
 	Attestation    json.RawMessage `json:"attestation"`
+	AppAttest      json.RawMessage `json:"app_attest"`
 	FID            string          `json:"fid"`
 }
 
@@ -244,8 +251,8 @@ type enrollReply struct {
 
 // deviceEnroll registers a phone's keys for the user its activation code was
 // issued to. The signature is checked against the body's device_key, then
-// both keys' attestations, then the app version, before the code is spent;
-// the header's user_id must be the code's user.
+// the attestation, then the app version, before the code is spent; the
+// header's user_id must be the code's user.
 func (s *Server) deviceEnroll(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
@@ -257,10 +264,11 @@ func (s *Server) deviceEnroll(w http.ResponseWriter, r *http.Request) {
 	var req enrollRequest
 	var dev store.Device
 	var chains attestationChains
+	var aa appAttestObjects
 	userID, err := devicesig.Verify(r, body, now, func(string) (*ecdsa.PublicKey, error) {
 		var key *ecdsa.PublicKey
 		var perr error
-		req, dev, chains, key, perr = parseEnroll(body)
+		req, dev, chains, aa, key, perr = parseEnroll(body)
 		return key, perr
 	})
 	if err != nil {
@@ -269,22 +277,30 @@ func (s *Server) deviceEnroll(w http.ResponseWriter, r *http.Request) {
 		deviceFail(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	err = s.attest.Verify(r.Context(), now, []byte(req.ActivationCode),
-		attest.Key{Name: "device_key", SPKI: dev.DeviceKey, Chain: chains.DeviceKey},
-		attest.Key{Name: "approval_key", SPKI: dev.ApprovalKey, Chain: chains.ApprovalKey, UserAuth: true})
-	var rejected *attest.Rejection
-	switch {
-	case errors.As(err, &rejected):
-		s.security(r, evAttestation, rejected.Reason, userID, "key", rejected.Key)
-		deviceFail(w, http.StatusUnauthorized, "unauthorized")
-		return
-	case err != nil:
-		s.log.Error("device enroll: attestation", "err", err)
-		deviceFail(w, http.StatusServiceUnavailable, "unavailable")
-		return
+	if dev.Platform == store.IOS {
+		if reason := s.verifyAppAttest(r, now, userID, req, aa); reason != "" {
+			s.security(r, evAttestation, reason, userID, "key", "app_attest")
+			deviceFail(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+	} else {
+		err = s.attest.Verify(r.Context(), now, []byte(req.ActivationCode),
+			attest.Key{Name: "device_key", SPKI: dev.DeviceKey, Chain: chains.DeviceKey},
+			attest.Key{Name: "approval_key", SPKI: dev.ApprovalKey, Chain: chains.ApprovalKey, UserAuth: true})
+		var rejected *attest.Rejection
+		switch {
+		case errors.As(err, &rejected):
+			s.security(r, evAttestation, rejected.Reason, userID, "key", rejected.Key)
+			deviceFail(w, http.StatusUnauthorized, "unauthorized")
+			return
+		case err != nil:
+			s.log.Error("device enroll: attestation", "err", err)
+			deviceFail(w, http.StatusServiceUnavailable, "unavailable")
+			return
+		}
 	}
 	version, reason := appVersion(r)
-	if !s.appCurrent(w, r, userID, version, reason) {
+	if !s.appCurrent(w, r, userID, version, reason, dev.Platform) {
 		return
 	}
 	dev.EnrolledAt = now
@@ -305,16 +321,50 @@ func (s *Server) deviceEnroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, enrollReply{Username: username})
 }
 
+// verifyAppAttest checks an iOS enrollment: the App Attest key's
+// attestation over the activation code, then its assertion over
+// enrollClientData. It returns the rejection reason, or "" if both hold.
+func (s *Server) verifyAppAttest(r *http.Request, now time.Time, userID string, req enrollRequest, aa appAttestObjects) string {
+	codeHash := sha256.Sum256([]byte(req.ActivationCode))
+	key, err := s.appAttest.Attest(now, aa.KeyID, aa.Attestation, codeHash[:])
+	if err == nil {
+		err = key.Assert(aa.Assertion, enrollClientData(userID, req.ActivationCode, req.DeviceKey, req.ApprovalKey))
+	}
+	var rejected *appattest.Rejection
+	if errors.As(err, &rejected) {
+		return rejected.Reason
+	}
+	if err != nil {
+		return appattest.ReasonMalformed
+	}
+	if key.BundleVersion != "" && key.BundleVersion != r.Header.Get(AppVersionHeader) {
+		return reasonBundleVersion
+	}
+	return ""
+}
+
+// reasonBundleVersion: the attested apple_bundle_version_01 is not the
+// request's Frict-App-Version.
+const reasonBundleVersion = "bundle_version"
+
+// enrollClientData is what an iPhone's App Attest assertion signs at
+// enrollment, joined by "\n": a tag, the header's user_id, the activation
+// code and both public keys as the body carries them.
+func enrollClientData(userID, code, deviceKey, approvalKey string) []byte {
+	return []byte("frict-app-attest-enroll-v1\n" + userID + "\n" + code + "\n" + deviceKey + "\n" + approvalKey)
+}
+
 var errBadEnroll = errors.New("malformed enroll body")
 
 // parseEnroll decodes an enroll body and returns the device it describes,
-// its keys' attestation chains, and its device_key, which must have signed
-// the request.
-func parseEnroll(body []byte) (enrollRequest, store.Device, attestationChains, *ecdsa.PublicKey, error) {
+// its Android keys' attestation chains or its iOS App Attest objects, and
+// its device_key, which must have signed the request.
+func parseEnroll(body []byte) (enrollRequest, store.Device, attestationChains, appAttestObjects, *ecdsa.PublicKey, error) {
 	var req enrollRequest
 	var chains attestationChains
-	fail := func(format string, a ...any) (enrollRequest, store.Device, attestationChains, *ecdsa.PublicKey, error) {
-		return req, store.Device{}, chains, nil, fmt.Errorf("%w: %s", errBadEnroll, fmt.Sprintf(format, a...))
+	var aa appAttestObjects
+	fail := func(format string, a ...any) (enrollRequest, store.Device, attestationChains, appAttestObjects, *ecdsa.PublicKey, error) {
+		return req, store.Device{}, chains, aa, nil, fmt.Errorf("%w: %s", errBadEnroll, fmt.Sprintf(format, a...))
 	}
 	if err := decodeStrict(body, &req); err != nil {
 		return fail("%v", err)
@@ -330,11 +380,54 @@ func parseEnroll(body []byte) (enrollRequest, store.Device, attestationChains, *
 	if err != nil {
 		return fail("approval_key: %v", err)
 	}
-	if chains, err = parseAttestation(req.Attestation); err != nil {
-		return fail("attestation: %v", err)
+	dev := store.Device{DeviceKey: deviceDER, ApprovalKey: approvalDER, FID: req.FID}
+	switch {
+	case (req.Attestation == nil) == (req.AppAttest == nil):
+		return fail("want exactly one of attestation and app_attest")
+	case req.Attestation != nil:
+		if chains, err = parseAttestation(req.Attestation); err != nil {
+			return fail("attestation: %v", err)
+		}
+		dev.Attestation, dev.Platform = req.Attestation, store.Android
+	default:
+		if aa, err = parseAppAttest(req.AppAttest); err != nil {
+			return fail("app_attest: %v", err)
+		}
+		dev.Attestation, dev.Platform = req.AppAttest, store.IOS
 	}
-	dev := store.Device{DeviceKey: deviceDER, ApprovalKey: approvalDER, Attestation: req.Attestation, FID: req.FID}
-	return req, dev, chains, deviceKey, nil
+	return req, dev, chains, aa, deviceKey, nil
+}
+
+// appAttestObjects are an iPhone's App Attest key ID, the key's attestation
+// object and its assertion over the enrollment.
+type appAttestObjects struct {
+	KeyID, Attestation, Assertion []byte
+}
+
+// parseAppAttest decodes app_attest's three base64url fields, each
+// required. appattest.Verifier checks what they hold.
+func parseAppAttest(raw json.RawMessage) (appAttestObjects, error) {
+	var a struct {
+		KeyID       string `json:"key_id"`
+		Attestation string `json:"attestation"`
+		Assertion   string `json:"assertion"`
+	}
+	if err := decodeStrict(raw, &a); err != nil {
+		return appAttestObjects{}, err
+	}
+	var out appAttestObjects
+	for _, f := range []struct {
+		name string
+		in   string
+		dst  *[]byte
+	}{{"key_id", a.KeyID, &out.KeyID}, {"attestation", a.Attestation, &out.Attestation}, {"assertion", a.Assertion, &out.Assertion}} {
+		b, err := base64.RawURLEncoding.Strict().DecodeString(f.in)
+		if err != nil || len(b) == 0 {
+			return appAttestObjects{}, fmt.Errorf("%s is not non-empty base64url", f.name)
+		}
+		*f.dst = b
+	}
+	return out, nil
 }
 
 // parseP256 decodes a base64url SPKI P-256 public key.

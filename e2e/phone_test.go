@@ -130,32 +130,7 @@ func (d device) remove() (int, string) {
 // makes, signed with the stage's secret, and enrolls a new phone with the
 // activation it returns.
 func enrollViaDuoAPI(username string) (device, error) {
-	body, err := json.Marshal(map[string]string{"username": username})
-	if err != nil {
-		return device{}, err
-	}
-	req, err := http.NewRequest(http.MethodPost, "https://"+frictHostname+"/auth/v2/enroll", bytes.NewReader(body))
-	if err != nil {
-		return device{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Date", time.Now().UTC().Format(time.RFC1123Z))
-	if err := duosig.Sign(req, body, duoClientID, env.duoSecret, frictHostname); err != nil {
-		return device{}, err
-	}
-	status, resp := send(req)
-	if status != http.StatusOK {
-		return device{}, fmt.Errorf("/auth/v2/enroll for %s: %d %s", username, status, resp)
-	}
-	var out struct {
-		Response struct {
-			ActivationCode string `json:"activation_code"`
-		}
-	}
-	if err := json.Unmarshal([]byte(resp), &out); err != nil {
-		return device{}, err
-	}
-	act, err := fakephone.ParseActivation(out.Response.ActivationCode)
+	act, err := activationViaDuoAPI(username)
 	if err != nil {
 		return device{}, err
 	}
@@ -167,4 +142,35 @@ func enrollViaDuoAPI(username string) (device, error) {
 		return device{}, fmt.Errorf("phone enroll for %s: %d %s", username, status, resp)
 	}
 	return device{phone: phone, act: act}, nil
+}
+
+// activationViaDuoAPI makes the /auth/v2/enroll call Authentik's setup
+// stage makes, signed with the stage's secret, and returns its activation.
+func activationViaDuoAPI(username string) (fakephone.Activation, error) {
+	body, err := json.Marshal(map[string]string{"username": username})
+	if err != nil {
+		return fakephone.Activation{}, err
+	}
+	req, err := http.NewRequest(http.MethodPost, "https://"+frictHostname+"/auth/v2/enroll", bytes.NewReader(body))
+	if err != nil {
+		return fakephone.Activation{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Date", time.Now().UTC().Format(time.RFC1123Z))
+	if err := duosig.Sign(req, body, duoClientID, env.duoSecret, frictHostname); err != nil {
+		return fakephone.Activation{}, err
+	}
+	status, resp := send(req)
+	if status != http.StatusOK {
+		return fakephone.Activation{}, fmt.Errorf("/auth/v2/enroll for %s: %d %s", username, status, resp)
+	}
+	var out struct {
+		Response struct {
+			ActivationCode string `json:"activation_code"`
+		}
+	}
+	if err := json.Unmarshal([]byte(resp), &out); err != nil {
+		return fakephone.Activation{}, err
+	}
+	return fakephone.ParseActivation(out.Response.ActivationCode)
 }

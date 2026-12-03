@@ -17,8 +17,19 @@ Read these before deploying.
   and it is open to push bombing. The gap is accepted; the
   [safeguards](#safeguards) limit the damage. Use WebAuthn where phishing
   resistance matters.
-- **Android only.** There is no iOS app. Enrollment requires Android key
-  attestation chaining to Google's roots.
+- **iOS attestation is weaker than Android's.** On Android, each key's
+  attestation shows it is in the phone's secure hardware, made for this
+  enrollment by the Frict app, with the user check the protocol needs. On
+  iOS, Apple's App Attest vouches only for its own key and the app: a
+  genuine build of an allowed App ID, on genuine Apple hardware. That key
+  signs both public keys and the user ID at enrollment, so frict-server
+  knows that app sent them, but nothing shows the keys are in the Secure
+  Enclave or that the `approval_key` asks for Face ID, Touch ID or the
+  passcode: that rests on the app. frict-server neither verifies App
+  Attest's fraud receipt nor checks that an App Attest key is used for one
+  user only.
+- **No push to iPhones.** frict-server pushes only through FCM. An iPhone
+  finds challenges by polling while the app is open.
 - **Push from your own server.** The Play build of the app registers with
   its publisher's Firebase project, and frict-server needs that project's
   FCM sender key to wake a phone (`FRICT_FCM_PROJECT_ID`,
@@ -47,6 +58,13 @@ Read these before deploying.
   Expect adb's "1 file pulled" line, then one line of comma-separated hex
   ready for `FRICT_APP_SIGNING_CERTS`. Case and colons don't matter, so Play
   Console's colon form works too.
+- **iPhone enrollment needs the app's App ID.** frict-server refuses every
+  iOS enrollment until `FRICT_IOS_APP_IDS` lists the App ID of the iOS
+  build your users install: its team ID, a period and its bundle ID, as the
+  Identifiers list of the Apple Developer account that publishes it shows.
+  Only production App Attest keys of TestFlight and App Store builds enroll;
+  `FRICT_APP_ATTEST_ENV=development` also accepts development keys and
+  development-signed builds, and `deploy/compose.yaml` pins `production`.
 
 - **Free software, no support.** Frict is licensed under the GNU GPL v3.
   Nobody supports third-party deployments.
@@ -62,7 +80,7 @@ browser / LDAP bind ──► Authentik ──Duo Auth API──► frict-server
 - **frict-server** (Go, SQLite) serves Duo's Auth API to Authentik and the
   device API to the app. It speaks plain HTTP; TLS terminates in a reverse
   proxy in front of it.
-- **frict-android** holds the keys and asks the user.
+- **frict-android** and **frict-ios** hold the keys and ask the user.
 - **Authentik is unchanged.** Its Duo stages take a free-text API hostname,
   which points at frict-server instead of Duo.
 
@@ -84,20 +102,28 @@ its bind flow, so Linux logins through SSSD wait for the same push
 
 ### Device protocol
 
-The app holds two non-exportable P-256 keys in StrongBox or the TEE: a
-`device_key` with no user auth for background requests, and an
-`approval_key` that needs the fingerprint or screen lock on every use and
-signs only answers. Both keys' attestation chains are checked at
-enrollment. Details: [device-protocol.md](device-protocol.md).
+The app holds two non-exportable P-256 keys in secure hardware (StrongBox
+or the TEE on Android, the Secure Enclave on iOS): a `device_key` with no
+user auth for background requests, and an `approval_key` that needs the
+user on every use and signs only answers. At enrollment, an Android
+phone's two key attestations are checked; an iPhone's App Attest
+attestation and assertion are. Details:
+[device-protocol.md](device-protocol.md).
 
 ### Enrollment
 
 1. Authentik's Duo setup stage shows the QR code frict-server generated.
-2. The app scans it, creates both keys and sends their public keys,
-   attestation chains and its Firebase Installation ID (FID).
-3. frict-server checks each chain (Google root, revocation list, key
-   properties, app package and signing digest) before spending the code.
-4. `enroll_status` reports success.
+2. The app scans it, creates both keys and sends their public keys, its
+   Firebase Installation ID (FID), and either both keys' attestation
+   chains (Android) or an App Attest key's attestation and its assertion
+   over the enrollment (iOS).
+3. Before spending the code, frict-server checks each Android chain
+   (Google root, revocation list, key properties, app package and signing
+   digest), or the App Attest objects (Apple root, App ID, environment,
+   distribution channel, and the assertion's signature over both keys and
+   the user ID).
+4. `enroll_status` reports success. The device is stored with its
+   platform, which picks its minimum app version.
 
 ### Login
 
@@ -171,7 +197,7 @@ last `X-Forwarded-For` hop that isn't, or `X-Real-IP` when there is no
 | `duo_request_rejected` | `unreadable_body`, `bad_params`, `unknown_user` (also a malformed or removed user ID) |
 | `device_signature_rejected` | `missing_credentials`, `malformed_header`, `malformed_user_id`, `stale_timestamp`, `bad_signature`, `wrong_endpoint` (valid for another device endpoint: a replay), `unknown_device`, `internal_error` |
 | `device_request_rejected` | `unreadable_body`, `bad_request`, `bad_enroll_body`, `activation_invalid`, `activation_used` (a replayed enrollment), `user_mismatch`, `challenge_not_found`, `challenge_not_pending` (a replayed answer) |
-| `attestation_rejected` | `malformed`, `chain_signature`, `untrusted_root`, `outside_validity`, `revoked`, `key_mismatch`, `challenge_mismatch`, `security_level`, `key_properties`, `user_auth`, `package`, `signing_cert` (also when `FRICT_APP_SIGNING_CERTS` is empty); field `key` names `device_key` or `approval_key` |
+| `attestation_rejected` | Android: `malformed`, `chain_signature`, `untrusted_root`, `outside_validity`, `revoked`, `key_mismatch`, `challenge_mismatch`, `security_level`, `key_properties`, `user_auth`, `package`, `signing_cert` (also when `FRICT_APP_SIGNING_CERTS` is empty); field `key` names `device_key` or `approval_key`. iOS: `malformed`, `untrusted_chain`, `nonce_mismatch`, `key_id_mismatch`, `app_id` (also when `FRICT_IOS_APP_IDS` is empty), `counter`, `environment`, `credential_id`, `validation_category`, `assertion_signature`, `bundle_version`; field `key` is `app_attest` |
 
 `user_id` is logged only when the request names one of the form Frict
 issues, unverified. `locked_out` answers are not security events.
@@ -238,4 +264,5 @@ check on every Authentik upgrade.
 | FCM carries random IDs only | The push provider learns nothing about the login |
 | Custom device signature, not RFC 9421 or WebAuthn | Neither platform ships the parsers; see [device-protocol.md](device-protocol.md) |
 | Strict attestation by default | A software key or a repackaged app can't enroll |
+| iOS enrollment carries an App Attest assertion over both keys and the user ID | App Attest can't attest Secure Enclave keys; its own key can vouch that the app sent them |
 | SQLite (`modernc.org/sqlite`), Go standard library plus `golang.org/x/oauth2` and `github.com/boombuler/barcode` (QR) | One file to back up; few dependencies |

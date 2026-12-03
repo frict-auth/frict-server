@@ -3,13 +3,17 @@ package server
 import (
 	"net/http"
 	"strconv"
+
+	"github.com/frict-auth/frict-server/internal/store"
 )
 
-// AppVersionHeader carries the app's Android versionCode on every device
-// request. It is not signed: it decides only whether to ask for an update.
+// AppVersionHeader carries the app's version on every device request: its
+// versionCode on Android, its CFBundleVersion on iOS. It is not signed: it
+// decides only whether to ask for an update.
 const AppVersionHeader = "Frict-App-Version"
 
-// MaxAppVersion is the largest versionCode Google Play accepts.
+// MaxAppVersion is the largest versionCode Google Play accepts, and the
+// largest version on either platform.
 const MaxAppVersion = 2100000000
 
 // appVersion is r's versionCode, or 0 with why there is none: "missing" or
@@ -26,17 +30,18 @@ func appVersion(r *http.Request) (int, string) {
 	return v, ""
 }
 
-// appCurrent answers 426 and returns false when a minimum app version is set
-// and version, read from r with appVersion, is below it.
-func (s *Server) appCurrent(w http.ResponseWriter, r *http.Request, userID string, version int, reason string) bool {
-	if version >= s.minAppVersion {
+// appCurrent answers 426 and returns false when platform has a minimum app
+// version and version, read from r with appVersion, is below it.
+func (s *Server) appCurrent(w http.ResponseWriter, r *http.Request, userID string, version int, reason string, platform store.Platform) bool {
+	minimum := s.minAppVersions.Of(platform)
+	if version >= minimum {
 		return true
 	}
 	if reason == "" {
 		reason = "below_minimum"
 	}
 	s.log.Warn("app update required", "endpoint", r.URL.Path, "reason", reason, "app_version", version,
-		"min_app_version", s.minAppVersion, "user_id", userID)
-	writeJSON(w, http.StatusUpgradeRequired, map[string]any{"error": "app_update_required", "min_version": s.minAppVersion})
+		"min_app_version", minimum, "user_id", userID, "platform", string(platform))
+	writeJSON(w, http.StatusUpgradeRequired, map[string]any{"error": "app_update_required", "min_version": minimum})
 	return false
 }

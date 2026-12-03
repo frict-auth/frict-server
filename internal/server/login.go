@@ -55,7 +55,7 @@ func (s *Server) duoAuth(w http.ResponseWriter, r *http.Request) {
 	// CloseChallenge below, or it stays pending for the device until it
 	// expires.
 	lock, err := s.store.StartPush(context.WithoutCancel(r.Context()), c, store.Limits{
-		PushCap: s.safeguards.PushCap, Cooldown: s.safeguards.PushCooldown, MinAppVersion: s.minAppVersion,
+		PushCap: s.safeguards.PushCap, Cooldown: s.safeguards.PushCooldown, MinAppVersions: s.minAppVersions,
 	})
 	switch {
 	case errors.Is(err, store.ErrNoDevice):
@@ -66,8 +66,14 @@ func (s *Server) duoAuth(w http.ResponseWriter, r *http.Request) {
 		duoFail(w, http.StatusInternalServerError, 50000, "Internal error")
 		return
 	case lock == store.LockOutdated:
-		s.log.Warn("push refused", "user_id", userID, "lock", string(lock), "min_app_version", s.minAppVersion)
-		duoOK(w, updateRequired)
+		dev, err := s.store.DeviceOf(r.Context(), userID)
+		if err != nil {
+			s.log.Error("auth: store", "err", err)
+			duoFail(w, http.StatusInternalServerError, 50000, "Internal error")
+			return
+		}
+		s.log.Warn("push refused", "user_id", userID, "lock", string(lock), "min_app_version", s.minAppVersions.Of(dev.Platform), "platform", string(dev.Platform))
+		duoOK(w, updateRequired(dev.Platform))
 		return
 	case lock != store.Unlocked:
 		s.log.Warn("push refused", "user_id", userID, "lock", string(lock))
@@ -127,11 +133,17 @@ func duoResult(o store.Outcome) map[string]string {
 	}
 }
 
-// updateRequired is the /auth response for a device whose app is below the
-// minimum version. Authentik shows the user only "Duo denied access" and
-// logs status_msg in its login_failed event.
-var updateRequired = map[string]string{"result": "deny", "status": "deny",
-	"status_msg": "Frict on the phone is out of date: update it from Google Play, open it, then sign in again."}
+// updateRequired is the /auth response for a device on platform whose app
+// is below the minimum version. Authentik shows the user only "Duo denied
+// access" and logs status_msg in its login_failed event.
+func updateRequired(platform store.Platform) map[string]string {
+	from := "Google Play"
+	if platform == store.IOS {
+		from = "the App Store"
+	}
+	return map[string]string{"result": "deny", "status": "deny",
+		"status_msg": "Frict on the phone is out of date: update it from " + from + ", open it, then sign in again."}
+}
 
 // lockedOut is the /auth response when a safeguard refuses to push. Duo's
 // Auth API documents status locked_out, "The user has been disabled due to
@@ -193,7 +205,7 @@ func (s *Server) deviceSigned(w http.ResponseWriter, r *http.Request, keyOf func
 			return "", nil, false
 		}
 	}
-	if !s.appCurrent(w, r, userID, version, reason) {
+	if !s.appCurrent(w, r, userID, version, reason, dev.Platform) {
 		return "", nil, false
 	}
 	return userID, body, true

@@ -13,7 +13,7 @@ import (
 
 const updateRequired = `{"error":"app_update_required","min_version":1000}`
 
-// TestOutdatedAppGetsNoPush: frict-server runs with FRICT_MIN_APP_VERSION
+// TestOutdatedAppGetsNoPush: frict-server runs with FRICT_MIN_APP_VERSION_ANDROID
 // 1000. A phone whose last request carried 999 gets 426, and Authentik's
 // next push login is denied at once, without a push, with a status_msg
 // asking for an update. Once the updated app makes a request, logins push

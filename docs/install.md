@@ -44,8 +44,8 @@ dir=$(mktemp -d)
 trap 'rm -rf "${dir:?}"' EXIT
 cd "$dir"
 curl -fsSLo install.sh -H 'Accept: application/vnd.github.raw+json' \
-  https://api.github.com/repos/frict-auth/frict-server/git/blobs/4b8a5bf64b1568f50c5610a6d01db575c39b8c14
-echo '6537820b77cb8763fa903834a8d6c5b97b20868817416eeb0ee517252f681a98  install.sh' | sha256sum --check --strict
+  https://api.github.com/repos/frict-auth/frict-server/git/blobs/73bb2d902a1ed2d344ab2e67e3171222b29a212f
+echo '6a21e99f0d3a8cccc58c4c319be4e5f9019dde885f31256ec1bcf6abebcc8773  install.sh' | sha256sum --check --strict
 sudo bash install.sh "$host" "${key-}"
 )
 ```
@@ -78,12 +78,14 @@ root), then `(root) NOPASSWD: /usr/local/bin/frict-deploy ""`.
 `/srv/frict/frict.env` (`root:root`, mode 0600; edit with `sudoedit`)
 comes from `deploy/frict.env.example`, which explains each variable;
 `cmd/frict-server/main.go` documents them all. The installer fills the two
-required ones; `compose.yaml` fixes paths, trusted proxy and strict
-attestation.
+required ones; `compose.yaml` fixes paths, trusted proxy, strict
+attestation and production App Attest.
 
 | Variable | Set it when |
 |---|---|
-| `FRICT_APP_SIGNING_CERTS` | Always, before the first enrollment: [step 7](#7-signing-digests-frict-host) |
+| `FRICT_APP_SIGNING_CERTS` | Before the first Android enrollment: [step 7](#7-app-identities-frict-host) |
+| `FRICT_IOS_APP_IDS` | Before the first iOS enrollment: [step 7](#7-app-identities-frict-host) |
+| `FRICT_MIN_APP_VERSION_ANDROID`, `FRICT_MIN_APP_VERSION_IOS` | A new app version must be required ([operations.md](operations.md#minimum-app-version)) |
 | `FRICT_FCM_PROJECT_ID`, `FRICT_FCM_CREDENTIALS_FILE` | You have the FCM sender key of the Firebase project the app registers with ([limits](design.md#limits)) |
 | `FRICT_CHALLENGE_TTL` | LDAP logins: ≤ 85 s ([ldap.md](ldap.md)) |
 | the safeguards | Defaults and reasons: [design.md](design.md#safeguards) |
@@ -280,22 +282,28 @@ is untested.
 
 Users without a Frict device enroll at their next login.
 
-## 7. Signing digests (Frict host)
+## 7. App identities (Frict host)
 
-frict-server refuses every enrollment until `FRICT_APP_SIGNING_CERTS` lists
-the SHA-256 signing-certificate digests of the app build your users install.
-[design.md](design.md#limits) shows how to read them from a phone. Set them
-in `frict.env`, comma-separated (colons and case don't matter; SHA-1 is
-refused), and [restart](#2-configure-frict-host). The startup log line
-`msg=attestation` counts them.
+frict-server refuses every Android enrollment until `FRICT_APP_SIGNING_CERTS`
+lists the SHA-256 signing-certificate digests of the app build your users
+install. [design.md](design.md#limits) shows how to read them from a phone.
+Set them in `frict.env`, comma-separated (colons and case don't matter;
+SHA-1 is refused). The startup log line `msg=attestation` counts them.
+
+It refuses every iOS enrollment until `FRICT_IOS_APP_IDS` lists the App ID
+of the iOS build, `TEAMID.bundleid` ([design.md](design.md#limits)),
+comma-separated. The startup log line `msg="app attest"` lists them.
+
+Then [restart](#2-configure-frict-host).
 
 ## 8. Enroll a phone
 
 1. Install Frict on the phone and turn on its notifications.
 2. Sign in to Authentik. The validation stage shows a QR code.
-3. In Frict, choose how answers unlock (fingerprint or screen lock), tap
-   **Scan QR code** and scan it. Authentik continues the login.
+3. In Frict, choose how answers unlock, tap **Scan QR code** and scan it.
+   Authentik continues the login.
 
-An `attestation_rejected` / `signing_cert` line in frict-server's log
-means [step 7](#7-signing-digests-frict-host) is missing or names the
-wrong build. Then send a [test push](operations.md#test-push).
+An `attestation_rejected` line in frict-server's log with reason
+`signing_cert` (Android) or `app_id` (iOS) means
+[step 7](#7-app-identities-frict-host) is missing or names the wrong
+build. Then send a [test push](operations.md#test-push).

@@ -55,7 +55,10 @@ services:
       FRICT_DB_PATH: /data/frict.db
       FRICT_CHALLENGE_TTL: ${FRICT_CHALLENGE_TTL:-85s}
       # fakephone.AppVersion, so fake phones are current unless a test says otherwise.
-      FRICT_MIN_APP_VERSION: "1000"
+      FRICT_MIN_APP_VERSION_ANDROID: "1000"
+      FRICT_MIN_APP_VERSION_IOS: "1000"
+      # fakephone.IOSAppID. Its App Attest root is not Apple's, so iPhones are refused.
+      FRICT_IOS_APP_IDS: FAKETEAM42.app.frict.ios
       # The fake phone's chains: debug build, test root.
       FRICT_ATTESTATION: emulator
       FRICT_APP_PACKAGES: app.frict.android.dev

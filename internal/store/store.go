@@ -62,6 +62,7 @@ var migrations = []string{
 	`DROP TABLE alerts;
 	ALTER TABLE users DROP COLUMN failed_attempts;`,
 	`ALTER TABLE devices ADD COLUMN app_version INTEGER NOT NULL DEFAULT 0 CHECK (app_version >= 0);`,
+	`ALTER TABLE devices ADD COLUMN platform TEXT NOT NULL DEFAULT 'android' CHECK (platform IN ('android', 'ios'));`,
 }
 
 type Store struct {
@@ -131,9 +132,32 @@ var (
 	ErrNoDevice          = errors.New("user has no enrolled device")
 )
 
+// Platform is the operating system a device enrolled from.
+type Platform string
+
+const (
+	Android Platform = "android"
+	IOS     Platform = "ios"
+)
+
+// MinAppVersions are the least app versions served, per platform; 0 serves
+// any.
+type MinAppVersions struct {
+	Android, IOS int
+}
+
+// Of is the minimum for p.
+func (m MinAppVersions) Of(p Platform) int {
+	if p == IOS {
+		return m.IOS
+	}
+	return m.Android
+}
+
 // Device is what a phone registers at enrollment. Keys are SPKI DER;
-// Attestation is the request's attestation JSON as sent. AppVersion is the
-// app's versionCode on its latest verified request, 0 when it sent none.
+// Attestation is the request's attestation JSON as sent: Android's chains or
+// iOS's App Attest objects, as Platform says. AppVersion is the app's
+// version on its latest verified request, 0 when it sent none.
 type Device struct {
 	DeviceKey   []byte
 	ApprovalKey []byte
@@ -141,6 +165,7 @@ type Device struct {
 	FID         string
 	EnrolledAt  time.Time
 	AppVersion  int
+	Platform    Platform
 }
 
 // activationHash is what the store keeps of an activation code. Codes carry
@@ -212,9 +237,9 @@ func (s *Store) Enroll(ctx context.Context, code, claimedUserID string, d Device
 		return "", ErrUserMismatch
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO devices (user_id, device_key, approval_key, attestation, fid, enrolled_at, app_version)
-		 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO NOTHING`,
-		userID, d.DeviceKey, d.ApprovalKey, d.Attestation, d.FID, d.EnrolledAt.Unix(), d.AppVersion)
+		`INSERT INTO devices (user_id, device_key, approval_key, attestation, fid, enrolled_at, app_version, platform)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO NOTHING`,
+		userID, d.DeviceKey, d.ApprovalKey, d.Attestation, d.FID, d.EnrolledAt.Unix(), d.AppVersion, d.Platform)
 	if err != nil {
 		return "", err
 	}
@@ -232,8 +257,8 @@ func (s *Store) DeviceOf(ctx context.Context, userID string) (Device, error) {
 	var fid sql.NullString
 	var enrolled int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT device_key, approval_key, attestation, fid, enrolled_at, app_version FROM devices WHERE user_id = ?`,
-		userID).Scan(&d.DeviceKey, &d.ApprovalKey, &d.Attestation, &fid, &enrolled, &d.AppVersion)
+		`SELECT device_key, approval_key, attestation, fid, enrolled_at, app_version, platform FROM devices WHERE user_id = ?`,
+		userID).Scan(&d.DeviceKey, &d.ApprovalKey, &d.Attestation, &fid, &enrolled, &d.AppVersion, &d.Platform)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, ErrNoDevice
 	}
@@ -313,9 +338,9 @@ type Limits struct {
 	PushCap int
 	// Cooldown is the least time between pushes once PushCap is reached.
 	Cooldown time.Duration
-	// MinAppVersion, when not 0, refuses pushes to a device whose last
-	// app version is below it.
-	MinAppVersion int
+	// MinAppVersions refuse pushes to a device whose last app version is
+	// below its platform's minimum.
+	MinAppVersions MinAppVersions
 }
 
 // Lock is why StartPush refused a push; empty when it created one.
@@ -341,11 +366,12 @@ func (s *Store) StartPush(ctx context.Context, c Challenge, lim Limits) (Lock, e
 	defer tx.Rollback()
 
 	var pushes, appVersion int
+	var platform Platform
 	var pausedUntil, lastPush sql.NullInt64
 	err = tx.QueryRowContext(ctx,
-		`SELECT u.pushes_since_success, u.paused_until, u.last_push_at, d.app_version
+		`SELECT u.pushes_since_success, u.paused_until, u.last_push_at, d.app_version, d.platform
 		 FROM users u JOIN devices d ON d.user_id = u.user_id WHERE u.user_id = ?`,
-		c.UserID).Scan(&pushes, &pausedUntil, &lastPush, &appVersion)
+		c.UserID).Scan(&pushes, &pausedUntil, &lastPush, &appVersion, &platform)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoDevice
 	}
@@ -354,7 +380,7 @@ func (s *Store) StartPush(ctx context.Context, c Challenge, lim Limits) (Lock, e
 	}
 	now := c.CreatedAt.Unix()
 	switch {
-	case appVersion < lim.MinAppVersion:
+	case appVersion < lim.MinAppVersions.Of(platform):
 		return LockOutdated, nil
 	case pausedUntil.Valid && now < pausedUntil.Int64:
 		return LockPaused, nil

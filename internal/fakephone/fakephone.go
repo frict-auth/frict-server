@@ -38,6 +38,9 @@ type Phone struct {
 	FID         string
 	// Attestation is what the keys' attestation chains claim.
 	Attestation Attestation
+	// AppAttest, when set, makes the phone an iPhone: it enrolls with App
+	// Attest instead of Attestation.
+	AppAttest *AppAttest
 	// AppVersion goes in each request's Frict-App-Version header; 0 sends
 	// none.
 	AppVersion int
@@ -122,6 +125,9 @@ func (p *Phone) EnrollBody(code string) ([]byte, error) {
 // claiming a for this phone, signed with its device_key at now.
 func (p *Phone) EnrollRequest(a Activation, now time.Time) (*http.Request, error) {
 	body, err := p.EnrollBody(a.Code)
+	if p.AppAttest != nil {
+		body, err = p.appAttestBody(a)
+	}
 	if err != nil {
 		return nil, err
 	}

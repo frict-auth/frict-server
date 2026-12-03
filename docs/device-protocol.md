@@ -25,7 +25,8 @@ signatures: the formats both platforms produce and consume natively.
 
 ## Keys
 
-Each device holds two non-exportable P-256 keys in StrongBox/TEE:
+Each device holds two non-exportable P-256 keys in StrongBox or the TEE on
+Android, in the Secure Enclave on iOS:
 
 | Key | User auth | Signs |
 |---|---|---|
@@ -39,6 +40,9 @@ user has seen what they are approving. Only an answer needs the user.
 
 Public keys travel as X.509 SubjectPublicKeyInfo DER (`PublicKey.getEncoded()`
 on Android, `x509.ParsePKIXPublicKey` in Go), base64url without padding.
+
+An iPhone also holds an App Attest key per account, which signs only its
+enrollment (see `enroll`).
 
 ## Request signing
 
@@ -131,9 +135,9 @@ and server state on every request. Not worth it for a read and an FID.
 
 ### App version
 
-Every request, enroll included, also carries the app's Android
-`versionCode`, a decimal integer from 1 to 2100000000 with no sign or
-leading zero:
+Every request, enroll included, also carries the app's version, its
+`versionCode` on Android and its `CFBundleVersion` on iOS, a decimal
+integer from 1 to 2100000000 with no sign or leading zero:
 
 ```
 Frict-App-Version: 1000
@@ -142,15 +146,19 @@ Frict-App-Version: 1000
 It is not part of the signed bytes. It asks an outdated app to update; it
 is not a security control: a client that lies about it gains nothing a
 current app doesn't have. Attestation, not this header, decides which app
-may enroll.
+may enroll. An iPhone's App Attest attestation may carry the build's
+`CFBundleVersion`; then the enroll request's header must be that value.
 
-With `FRICT_MIN_APP_VERSION` set (unset or `0`: no minimum), a request whose
+Each device is held to its platform's minimum, `FRICT_MIN_APP_VERSION_ANDROID`
+or `FRICT_MIN_APP_VERSION_IOS` (unset or `0`: no minimum). The platform is
+the enroll request's: Android with `attestation`, iOS with `app_attest`.
+A request whose
 header is missing, malformed, repeated or below the minimum is answered
 `426 {"error": "app_update_required", "min_version": <minimum>}` and does
 nothing else. `remove` is exempt: an outdated app can always remove its
 enrollment. The check comes after verification: a request that fails it
 gets `401` as before and learns nothing from it.
-Enroll checks it after both attestations and before spending the activation
+Enroll checks it after attestation and before spending the activation
 code: attestation is what shows the request comes from the Frict app, and
 the unspent code lets the user update and enroll with the same QR within its
 `valid_secs`. The app shows the user that it needs an update.
@@ -160,7 +168,7 @@ none) as the device's last seen version, and `/auth` refuses to push to a
 device whose last seen version is below the minimum (Login below). Each
 refused request logs a `WARN` line `app update required` with `endpoint`,
 `reason` (`missing`, `malformed` or `below_minimum`), `app_version`,
-`min_app_version` and `user_id`. It is not a security event.
+`min_app_version`, `user_id` and `platform`. It is not a security event.
 
 ## Endpoints
 
@@ -223,8 +231,52 @@ The app reads `host`, `user_id` and `code` from the activation link, sends
 |---|---|
 | `activation_code` | Proves the device scanned this user's QR. Single use; it expires with Duo's `valid_secs`. |
 | `device_key`, `approval_key` | See Keys. |
-| `attestation` | Each key's Android Keystore attestation chain, leaf first, as base64url DER, stored as sent. Each key is generated with the activation code as its attestation challenge, binding the chain to this enrollment. The server verifies both chains before spending the code ([design.md](design.md#enrollment)). |
+| `attestation` | Android only. Each key's Android Keystore attestation chain, leaf first, as base64url DER, stored as sent. Each key is generated with the activation code as its attestation challenge, binding the chain to this enrollment. The server verifies both chains before spending the code ([design.md](design.md#enrollment)). |
 | `fid` | Where to push. |
+
+An iPhone sends `app_attest` in place of `attestation`; a body with both or
+neither is refused:
+
+```json
+"app_attest": {
+  "key_id": "<App Attest key ID, base64url>",
+  "attestation": "<attestation object, base64url>",
+  "assertion": "<assertion, base64url>"
+}
+```
+
+App Attest can't attest the Secure Enclave keys, only its own key. So the
+app makes an App Attest key for the account and:
+
+1. attests it with `clientDataHash` = SHA-256 of the activation code
+   (`DCAppAttestService.attestKey`);
+2. asserts with it over these UTF-8 bytes, joined by `\n`
+   (`DCAppAttestService.generateAssertion`, `clientDataHash` = their
+   SHA-256):
+
+   ```
+   frict-app-attest-enroll-v1
+   <user_id>
+   <activation_code>
+   <device_key>
+   <approval_key>
+   ```
+
+   `user_id` is the header's; the code and both keys are exactly as the
+   body carries them.
+
+`key_id` is the 32 bytes `generateKey` returns as base64; the app re-encodes
+them as base64url. The server stores `app_attest` as sent and follows
+Apple's "Validating apps that connect to your server": the attestation's
+chain ends in the Apple App Attestation Root CA, its nonce is
+SHA-256(`authData` ‖ SHA-256(activation code)), its RP ID is the SHA-256 of
+an App ID in `FRICT_IOS_APP_IDS`, its counter is 0, its aaguid is
+production's (or development's, with `FRICT_APP_ATTEST_ENV=development`),
+its credential ID and the hash of its key are `key_id`, and its validation
+category, if present, is TestFlight or App Store (or development-signed,
+with `development`). Then the assertion must verify with that key over
+the bytes above, with the same RP ID and a counter above 0. A changed key,
+user ID or code fails the signature.
 
 The user is the one `/auth/v2/enroll` issued this activation code for; the
 server looks it up by the code and never takes it from the header. If the
@@ -242,7 +294,7 @@ P-256, an attestation that doesn't hold, and an activation code that is
 unknown, expired, already used or issued for another user. When the server
 can't get Google's revocation list it answers `503 {"error": "unavailable"}`
 and the code stays unspent: retry. An app below the minimum version gets
-`426` once both attestations hold, also with the code unspent (App version).
+`426` once attestation holds, also with the code unspent (App version).
 
 ### Login (Duo side)
 
@@ -274,10 +326,10 @@ own (duo.com/docs/authapi, `/auth` status values):
 | deny, `cancel` | `deny` | `deny` | `Login request denied.` |
 | deny, `not_me` | `deny` | `fraud` | `Login request reported as fraudulent.` |
 | expired | `deny` | `timeout` | `Login timed out.` |
-| app below the minimum version | `deny` | `deny` | `Frict on the phone is out of date: update it from Google Play, open it, then sign in again.` |
+| app below the minimum version | `deny` | `deny` | `Frict on the phone is out of date: update it from Google Play, open it, then sign in again.`, or `the App Store` for an iPhone |
 | refused by a safeguard | `deny` | `locked_out` | Which safeguard: pushes are paused, or the push cap is reached. |
 
-A device whose last seen app version is below `FRICT_MIN_APP_VERSION` gets
+A device whose last seen app version is below its platform's minimum gets
 no push: `/auth` denies at once, before the safeguards, and logs
 `push refused` with `lock=outdated`. Authentik shows the user only "Duo
 denied access"; the `status_msg` is in its `login_failed` event. A device
