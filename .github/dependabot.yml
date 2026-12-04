@@ -14,6 +14,11 @@ updates:
       authentik:
         patterns:
           - goauthentik/*
+      compose-other:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - goauthentik/*
   - package-ecosystem: docker
     directories:
       - /
