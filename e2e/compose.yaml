@@ -8,6 +8,7 @@ x-authentik: &authentik
     AUTHENTIK_POSTGRESQL__NAME: authentik
     AUTHENTIK_POSTGRESQL__USER: authentik
     AUTHENTIK_LOG_LEVEL: info
+    AUTHENTIK_WEB__BASE_URL: http://127.0.0.1:9000
   volumes:
     - ./secrets/ca.pem:/ak-root/.venv/lib/python3.14/site-packages/duo_client/ca_certs.pem:ro
   shm_size: 512mb
