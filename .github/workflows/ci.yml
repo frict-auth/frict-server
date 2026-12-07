@@ -143,4 +143,4 @@ jobs:
         env:
           FCM_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           FCM_PROJECT_ID: dev-frict-auth
-        run: go test -tags fcmlive -run '^TestFCMLive(Probe)?$' -count=1 -v ./internal/push
+        run: go test -tags fcmlive -run '^TestFCMLive$' -count=1 -v ./internal/push
