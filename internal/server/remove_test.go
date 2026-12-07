@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -136,4 +138,52 @@ func TestRemoveRejectsABody(t *testing.T) {
 	r := must[*http.Request](t)(fakephone.SignedRequest("https://"+host, fakephone.RemovePath, a.UserID, f.now().Unix(), []byte(`{"user_id":"x"}`), phone.DeviceKey))
 	wantStatus(t, "remove with a field", f.serve(r), http.StatusBadRequest, `{"error":"bad_request"}`)
 	f.wantEnrolled(a, phone)
+}
+
+// heldClose holds CloseChallenge until release is closed, as a slow
+// database write holds the /auth that the device's answer woke.
+type heldClose struct {
+	Store
+	release chan struct{}
+}
+
+func (h heldClose) CloseChallenge(ctx context.Context, id []byte) (store.Outcome, error) {
+	<-h.release
+	return h.Store.CloseChallenge(ctx, id)
+}
+
+// TestRemoveRightAfterAnswerKeepsTheAnswer: a phone removed right after it
+// answers, before the woken /auth reads the store, still gets its answer
+// to Authentik, fraud for not_me. The next /auth is Duo's unknown user.
+func TestRemoveRightAfterAnswerKeepsTheAnswer(t *testing.T) {
+	tests := []struct {
+		decision, reason string
+		result, status   string
+	}{
+		{"approve", "", "allow", "allow"},
+		{"deny", "cancel", "deny", "deny"},
+		{"deny", "not_me", "deny", "fraud"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.decision+" "+tc.reason, func(t *testing.T) {
+			f := newFixture(t)
+			release := make(chan struct{})
+			releaseClose := sync.OnceFunc(func() { close(release) })
+			defer releaseClose()
+			f.srv = New(f.verifier(), heldClose{f.st, release}, time.Minute, testSafeguards, LoopbackProxies, nil, testAttestation(t, f.revocation), testAppAttest(t), store.MinAppVersions{}, slog.New(slog.DiscardHandler))
+			f.h = f.srv.Handler()
+			a, phone := f.enrolledPhone("alice")
+			done := f.startAuth(context.Background(), a.UserID)
+			id := f.pending(a, phone, 1)[0]
+
+			wantStatus(t, "answer", f.answer(a, phone, id, tc.decision, tc.reason), http.StatusOK, "{}")
+			wantStatus(t, "remove", f.serve(f.remove(a, phone)), http.StatusOK, "{}")
+			if n := f.challengeCount(a.UserID); n != 0 {
+				t.Fatalf("alice's challenges after removal = %d, want 0", n)
+			}
+			releaseClose()
+			wantResult(t, f.authResult(done), tc.result, tc.status)
+			f.wantUnknownUser(a.UserID)
+		})
+	}
 }

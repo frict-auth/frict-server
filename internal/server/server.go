@@ -91,7 +91,7 @@ type Server struct {
 	pushes sync.WaitGroup
 
 	mu       sync.Mutex
-	answered map[string]chan struct{} // challenge ID -> closed when the device answers
+	answered map[string]chan store.Outcome // challenge ID -> its answer, sent once
 }
 
 // New returns a Server whose pushes expire challengeTTL after /auth/v2/auth
@@ -102,7 +102,7 @@ type Server struct {
 // enrollment's App Attest objects. Devices whose app is older than their
 // platform's minimum are asked to update.
 func New(v duosig.Verifier, st Store, challengeTTL time.Duration, sg Safeguards, trusted []netip.Prefix, sender push.Sender, att *attest.Verifier, appAtt *appattest.Verifier, minAppVersions store.MinAppVersions, log *slog.Logger) *Server {
-	return &Server{verifier: v, store: st, challengeTTL: challengeTTL, safeguards: sg, trusted: trusted, sender: sender, attest: att, appAttest: appAtt, minAppVersions: minAppVersions, log: log, answered: map[string]chan struct{}{}}
+	return &Server{verifier: v, store: st, challengeTTL: challengeTTL, safeguards: sg, trusted: trusted, sender: sender, attest: att, appAttest: appAtt, minAppVersions: minAppVersions, log: log, answered: map[string]chan store.Outcome{}}
 }
 
 func (s *Server) Handler() http.Handler {
