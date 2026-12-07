@@ -10,9 +10,10 @@ import (
 // deviceRemove deletes the user's enrollment and everything stored for it,
 // signed with the device_key, whatever the app's version. From then on /auth/v2/auth for that user_id
 // gets Duo's answer for an unknown user, and the device's key verifies
-// nothing.
+// nothing. A user with no enrolled device gets 404, never enrolled or
+// already removed.
 func (s *Server) deviceRemove(w http.ResponseWriter, r *http.Request) {
-	userID, body, _, ok := s.deviceVerified(w, r, deviceKey)
+	userID, body, _, ok := s.deviceVerified(w, r, deviceKey, notFound)
 	if !ok {
 		return
 	}
@@ -24,7 +25,7 @@ func (s *Server) deviceRemove(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNoDevice):
 		s.security(r, evDeviceSignature, "unknown_device", userID)
-		deviceFail(w, http.StatusUnauthorized, "unauthorized")
+		deviceFail(w, notFound.status, notFound.code)
 		return
 	case err != nil:
 		s.log.Error("remove: store", "err", err)
