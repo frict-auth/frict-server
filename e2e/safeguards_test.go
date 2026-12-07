@@ -88,3 +88,17 @@ func TestRemovedPhoneIsUnknownToAuthentik(t *testing.T) {
 		t.Fatalf("frict-server logged no %q", line)
 	}
 }
+
+// TestNotMeThenRemoveReachesAuthentik: a phone that answers "I didn't
+// start this" and removes itself at once still gets fraud into
+// Authentik's login_failed event.
+func TestNotMeThenRemoveReachesAuthentik(t *testing.T) {
+	username, d := enrolledUser(t, "noor")
+	b, c, _ := pushLogin(t, username, d, func(id string) {
+		answerOrError(t, d, id, "deny", "not_me", http.StatusOK)
+		if status, body := d.remove(); status != http.StatusOK || body != "{}" {
+			t.Errorf("remove: %d %s, want 200 {}", status, body)
+		}
+	})
+	expectDenied(t, b, c, username, "fraud")
+}

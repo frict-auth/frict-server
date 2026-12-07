@@ -408,6 +408,8 @@ with what Authentik sent for it. Answer: `200 {}`, whatever the app version
 
 After it, the device's keys verify nothing, and `/auth/v2/auth` for the user
 ID gets `400`, code `40002` (Login above); Frict does not tell Authentik.
+An `/auth/v2/auth` waiting on a challenge the device answered before
+removing still gets that answer.
 The user ID is not reused: enrolling again goes through Authentik's setup
 stage, which creates a new user.
 

@@ -85,12 +85,15 @@ func (s *Server) duoAuth(w http.ResponseWriter, r *http.Request) {
 
 	timer := time.NewTimer(s.challengeTTL)
 	defer timer.Stop()
+	var out store.Outcome
 	select {
-	case <-answered:
+	case out = <-answered:
 	case <-timer.C:
 	case <-r.Context().Done():
 	}
-	out, err := s.store.CloseChallenge(context.WithoutCancel(r.Context()), id)
+	if out.Status == "" {
+		out, err = s.closeChallenge(r.Context(), id, answered)
+	}
 	if errors.Is(err, store.ErrChallengeNotFound) {
 		s.unknownUser(w, r, userID)
 		return
@@ -158,10 +161,26 @@ func lockedOut(l store.Lock) map[string]string {
 	return map[string]string{"result": "deny", "status": "locked_out", "status_msg": msg}
 }
 
-// awaitAnswer returns a channel deviceAnswer closes when challenge id is
-// answered.
-func (s *Server) awaitAnswer(id []byte) <-chan struct{} {
-	ch := make(chan struct{})
+// closeChallenge expires challenge id if it is still pending and returns
+// how it ended. A removal deletes an answered challenge before its /auth
+// reads it, so an answer handed over on answered wins over the store's
+// ErrChallengeNotFound.
+func (s *Server) closeChallenge(ctx context.Context, id []byte, answered <-chan store.Outcome) (store.Outcome, error) {
+	out, err := s.store.CloseChallenge(context.WithoutCancel(ctx), id)
+	if errors.Is(err, store.ErrChallengeNotFound) {
+		select {
+		case out = <-answered:
+			return out, nil
+		default:
+		}
+	}
+	return out, err
+}
+
+// awaitAnswer returns a channel deviceAnswer sends challenge id's answer
+// on, before the device hears it was recorded.
+func (s *Server) awaitAnswer(id []byte) <-chan store.Outcome {
+	ch := make(chan store.Outcome, 1)
 	s.mu.Lock()
 	s.answered[string(id)] = ch
 	s.mu.Unlock()
@@ -174,10 +193,10 @@ func (s *Server) stopAwaiting(id []byte) {
 	s.mu.Unlock()
 }
 
-func (s *Server) wakeAuth(id []byte) {
+func (s *Server) wakeAuth(id []byte, out store.Outcome) {
 	s.mu.Lock()
 	if ch, ok := s.answered[string(id)]; ok {
-		close(ch)
+		ch <- out
 		delete(s.answered, string(id))
 	}
 	s.mu.Unlock()
@@ -366,6 +385,6 @@ func (s *Server) deviceAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("challenge answered", "user_id", userID, "challenge_id", encodeID(id), "status", string(answer.Status), "reason", answer.Reason)
-	s.wakeAuth(id)
+	s.wakeAuth(id, answer)
 	writeJSON(w, http.StatusOK, struct{}{})
 }
