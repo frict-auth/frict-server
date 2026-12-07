@@ -28,8 +28,11 @@ Read these before deploying.
   passcode: that rests on the app. frict-server neither verifies App
   Attest's fraud receipt nor checks that an App Attest key is used for one
   user only.
-- **No push to iPhones.** frict-server pushes only through FCM. An iPhone
-  finds challenges by polling while the app is open.
+- **iPhones get a visible alert.** FCM delivers to iOS through APNs, and
+  only a notification iOS shows arrives reliably, so each push to an iPhone
+  carries the fixed alert "Sign-in request / Tap to approve or deny"
+  ([device-protocol.md](device-protocol.md#push)). It shows even when the
+  push is for an account removed only from the phone.
 - **Push from your own server.** The Play build of the app registers with
   its publisher's Firebase project, and frict-server needs that project's
   FCM sender key to wake a phone (`FRICT_FCM_PROJECT_ID`,
@@ -130,8 +133,9 @@ attestation and assertion are. Details:
 1. Authentik calls `/auth`, which blocks.
 2. frict-server creates a challenge: random 128-bit ID, single use,
    expiring after `FRICT_CHALLENGE_TTL` (60–120 s).
-3. FCM carries only the challenge ID and the user ID, both random. Google
-   never sees who signs in to what.
+3. FCM carries only the challenge ID and the user ID, both random, and for
+   iPhones a fixed alert text. Google and Apple never see who signs in to
+   what.
 4. The app fetches the details with a `device_key` signature and shows
    username, IP address, site and time.
 5. The user approves, or denies with "I didn't start this" or "cancel". The
@@ -261,7 +265,7 @@ check on every Authentik upgrade.
 | Approve-only, no number matching | Impossible through the Duo stage; the gap is stated above |
 | A pause blocks (`locked_out`), it doesn't mute | Authentik resubmits after every failure, so a mute leaves the attacker's challenge pending beside the user's |
 | Frict stays thin; Authentik alerts | One place for policy and notifications |
-| FCM carries random IDs only | The push provider learns nothing about the login |
+| FCM carries random IDs and fixed text only | The push providers learn nothing about the login |
 | Custom device signature, not RFC 9421 or WebAuthn | Neither platform ships the parsers; see [device-protocol.md](device-protocol.md) |
 | Strict attestation by default | A software key or a repackaged app can't enroll |
 | iOS enrollment carries an App Attest assertion over both keys and the user ID | App Attest can't attest Secure Enclave keys; its own key can vouch that the app sent them |

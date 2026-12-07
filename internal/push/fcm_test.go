@@ -68,6 +68,37 @@ func TestFCMSendsDataMessage(t *testing.T) {
 	}
 }
 
+// TestFCMMessageJSON pins the bytes FCM gets: Android's high-priority data
+// message, and for iOS the same plus a fixed APNs alert with the data keys
+// beside aps.
+func TestFCMMessageJSON(t *testing.T) {
+	data := map[string]string{"challenge_id": "AAAA", "user_id": "DUBBBB"}
+	for _, tc := range []struct {
+		name string
+		ios  bool
+		want string
+	}{
+		{"android", false, `{"message":{"fid":"the-fid","data":{"challenge_id":"AAAA","user_id":"DUBBBB"},"android":{"priority":"high"}}}`},
+		{"ios", true, `{"message":{"fid":"the-fid","data":{"challenge_id":"AAAA","user_id":"DUBBBB"},"android":{"priority":"high"},` +
+			`"apns":{"headers":{"apns-priority":"10","apns-push-type":"alert"},` +
+			`"payload":{"aps":{"alert":{"body":"Tap to approve or deny","title":"Sign-in request"}},"challenge_id":"AAAA","user_id":"DUBBBB"}}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []byte
+			f := testFCM(t, &tokens{list: []string{"tok"}}, func(w http.ResponseWriter, r *http.Request) {
+				got, _ = io.ReadAll(r.Body)
+				io.WriteString(w, `{"name":"projects/frict-test/messages/1"}`)
+			})
+			if _, err := f.Send(context.Background(), Message{FID: "the-fid", Data: data, IOS: tc.ios}); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("body = %s\nwant   %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestFCMValidateOnly(t *testing.T) {
 	var got map[string]any
 	f := testFCM(t, &tokens{list: []string{"tok"}}, func(w http.ResponseWriter, r *http.Request) {

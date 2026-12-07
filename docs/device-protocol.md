@@ -434,6 +434,26 @@ its accounts, so the app asks only the server of the account with that ID.
 The app fetches everything else with a signed `challenge` request, so
 Google sees two random IDs and never who is signing in to what.
 
+A device enrolled from iOS gets the same message plus an `apns` block
+(FCM v1 `ApnsConfig`), because iOS delivers a data-only push only at
+`apns-priority` 5, which it may delay:
+
+```json
+"apns": {
+  "headers": {"apns-priority": "10", "apns-push-type": "alert"},
+  "payload": {
+    "aps": {"alert": {"title": "Sign-in request", "body": "Tap to approve or deny"}},
+    "challenge_id": "…", "user_id": "DU…"
+  }
+}
+```
+
+The alert text is fixed: it never names the account, host, IP address or
+user. `challenge_id` and `user_id` sit beside `aps`, where APNs carries
+custom keys, so the app routes a tap like an Android push
+(firebase.google.com/docs/reference/fcm/rest/v1/projects.messages,
+developer.apple.com/documentation/usernotifications/generating-a-remote-notification).
+
 Push is best effort. `/auth` doesn't wait on it, and a failed push changes
 nothing about the challenge; the app finds it by polling `pending` at
 `poll_interval`. A refused `/auth` sends no push, and a device with no

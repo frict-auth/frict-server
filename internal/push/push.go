@@ -8,10 +8,12 @@ import (
 	"errors"
 )
 
-// Message is one FCM data message to one device.
+// Message is one FCM data message to one device. IOS adds the visible
+// APNs alert an iPhone needs.
 type Message struct {
 	FID  string
 	Data map[string]string
+	IOS  bool
 }
 
 // Sender delivers a message and returns the message name FCM assigned it.

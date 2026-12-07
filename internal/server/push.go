@@ -33,7 +33,7 @@ func (s *Server) wake(userID string, data map[string]string) {
 			s.log.Info("push skipped: no FID, device must poll", "user_id", userID)
 			return
 		}
-		name, err := s.sender.Send(ctx, push.Message{FID: d.FID, Data: data})
+		name, err := s.sender.Send(ctx, push.Message{FID: d.FID, Data: data, IOS: d.Platform == store.IOS})
 		switch {
 		case errors.Is(err, push.ErrUnregistered):
 			s.log.Warn("push failed: FID unregistered, clearing it", "user_id", userID, "err", err)
