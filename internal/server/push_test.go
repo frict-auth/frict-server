@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -306,5 +307,66 @@ func TestFIDUpdateRequiresDeviceKeyOfThatUser(t *testing.T) {
 	}
 	if fid := f.fid(b.UserID); fid != bobPhone.FID {
 		t.Fatalf("bob's FID = %q after alice's update, want %q", fid, bobPhone.FID)
+	}
+}
+
+// TestPushJSONPerPlatform runs /auth for an Android and an iOS device
+// through the real FCM encoder: Android gets the data message alone, iOS the
+// same plus the fixed APNs alert, and neither carries anything Authentik
+// sent.
+func TestPushJSONPerPlatform(t *testing.T) {
+	bodies := make(chan string, 4)
+	fcm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies <- string(b)
+		io.WriteString(w, `{"name":"projects/frict-test/messages/1"}`)
+	}))
+	t.Cleanup(fcm.Close)
+	sender := push.NewFCM(fcm.URL, "frict-test", staticToken("tok"), fcm.Client())
+	f, _ := newPushFixture(t, testSafeguards, sender)
+
+	android, androidPhone := f.enrolledPhone("alice")
+	iosAct := f.enroll("bob")
+	iosPhone := newIOSPhone(t)
+	if w := f.serve(must[*http.Request](t)(iosPhone.EnrollRequest(iosAct, f.now()))); w.Code != http.StatusOK {
+		t.Fatalf("enroll bob: %d %s", w.Code, w.Body)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		a     fakephone.Activation
+		phone *fakephone.Phone
+		want  string
+	}{
+		{"android", android, androidPhone, `{"message":{"fid":"%[1]s","data":{"challenge_id":"%[2]s","user_id":"%[3]s"},"android":{"priority":"high"}}}`},
+		{"ios", iosAct, iosPhone, `{"message":{"fid":"%[1]s","data":{"challenge_id":"%[2]s","user_id":"%[3]s"},"android":{"priority":"high"},` +
+			`"apns":{"headers":{"apns-priority":"10","apns-push-type":"alert"},` +
+			`"payload":{"aps":{"alert":{"body":"Tap to approve or deny","title":"Sign-in request"}},"challenge_id":"%[2]s","user_id":"%[3]s"}}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.push(tc.a, tc.phone, "deny", "cancel", "deny")
+			var got string
+			select {
+			case got = <-bodies:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no FCM request within 5s")
+			}
+			var sent struct {
+				Message struct {
+					Data map[string]string `json:"data"`
+				} `json:"message"`
+			}
+			if err := json.Unmarshal([]byte(got), &sent); err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf(tc.want, tc.phone.FID, sent.Message.Data["challenge_id"], tc.a.UserID); got != want {
+				t.Fatalf("FCM body = %s\nwant       %s", got, want)
+			}
+			for _, detail := range []string{"élodie", "alice", "bob", "203.0.113.7", "Grafana", "auth.example", "Login request", host} {
+				if strings.Contains(got, detail) {
+					t.Fatalf("FCM body carries %q: %s", detail, got)
+				}
+			}
+		})
 	}
 }

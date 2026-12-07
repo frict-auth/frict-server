@@ -52,10 +52,36 @@ type fcmMessage struct {
 	FID     string            `json:"fid"`
 	Data    map[string]string `json:"data"`
 	Android fcmAndroid        `json:"android"`
+	APNS    *fcmAPNS          `json:"apns,omitempty"`
 }
 
 type fcmAndroid struct {
 	Priority string `json:"priority"`
+}
+
+// fcmAPNS is FCM v1's ApnsConfig: APNs request headers, and the APNs
+// payload with the data keys beside aps.
+type fcmAPNS struct {
+	Headers map[string]string `json:"headers"`
+	Payload map[string]any    `json:"payload"`
+}
+
+// The iOS alert is fixed text: it never names the account, host, IP or
+// user.
+const (
+	alertTitle = "Sign-in request"
+	alertBody  = "Tap to approve or deny"
+)
+
+func apnsAlert(data map[string]string) *fcmAPNS {
+	payload := map[string]any{"aps": map[string]any{"alert": map[string]string{"title": alertTitle, "body": alertBody}}}
+	for k, v := range data {
+		payload[k] = v
+	}
+	return &fcmAPNS{
+		Headers: map[string]string{"apns-priority": "10", "apns-push-type": "alert"},
+		Payload: payload,
+	}
 }
 
 type fcmErrorResponse struct {
@@ -67,7 +93,8 @@ type fcmErrorResponse struct {
 	} `json:"error"`
 }
 
-// Send sends m at Android priority high, so it can wake a device in Doze.
+// Send sends m at Android priority high, so it can wake a device in Doze,
+// and with m.IOS as an APNs alert at priority 10.
 // Errors name the HTTP status and FCM's error code, never the FID or
 // the data.
 func (f *FCM) Send(ctx context.Context, m Message) (string, error) {
@@ -75,11 +102,15 @@ func (f *FCM) Send(ctx context.Context, m Message) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("fcm token: %w", err)
 	}
-	body, err := json.Marshal(fcmRequest{ValidateOnly: f.ValidateOnly, Message: fcmMessage{
+	msg := fcmMessage{
 		FID:     m.FID,
 		Data:    m.Data,
 		Android: fcmAndroid{Priority: "high"},
-	}})
+	}
+	if m.IOS {
+		msg.APNS = apnsAlert(m.Data)
+	}
+	body, err := json.Marshal(fcmRequest{ValidateOnly: f.ValidateOnly, Message: msg})
 	if err != nil {
 		return "", err
 	}
