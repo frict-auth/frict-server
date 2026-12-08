@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func (f *fixture) wantDuoFail(w interface {
 // TestRemoveDeletesEnrollmentAndLoginRecords: removal deletes the user's
 // device and every challenge, answered or not; bob's are untouched. After
 // it /auth for that user is Duo's unknown user, its activation is invalid,
-// and its key verifies nothing, a second removal included.
+// and its key verifies nothing; a second removal finds nothing to remove.
 func TestRemoveDeletesEnrollmentAndLoginRecords(t *testing.T) {
 	f := newFixture(t)
 	a, phone := f.enrolledPhone("alice")
@@ -76,7 +77,7 @@ func TestRemoveDeletesEnrollmentAndLoginRecords(t *testing.T) {
 		t.Fatalf("enroll_status after removal = %q, want invalid", got)
 	}
 	wantStatus(t, "poll after removal", f.serve(must[*http.Request](t)(phone.PendingRequest(a, f.now()))), http.StatusUnauthorized, `{"error":"unauthorized"}`)
-	wantStatus(t, "second remove", f.serve(f.remove(a, phone)), http.StatusUnauthorized, `{"error":"unauthorized"}`)
+	wantStatus(t, "second remove", f.serve(f.remove(a, phone)), http.StatusNotFound, `{"error":"not_found"}`)
 
 	if n := f.challengeCount(b.UserID); n != 1 {
 		t.Fatalf("bob's challenges after alice's removal = %d, want 1", n)
@@ -100,8 +101,24 @@ func TestRemoveDuringPushEndsAuthAsUnknownUser(t *testing.T) {
 	}
 }
 
+// TestRemoveOfAnUnknownUserIsNotFound: a well-formed, fresh removal for a
+// user ID with no enrolled device is 404, whoever signed it.
+func TestRemoveOfAnUnknownUserIsNotFound(t *testing.T) {
+	f := newFixture(t)
+	a, phone := f.enrolledPhone("alice")
+	for name, userID := range map[string]string{
+		"never issued":            "DU" + strings.Repeat("A", 26),
+		"issued, never activated": f.enroll("bob").UserID,
+	} {
+		r := must[*http.Request](t)(phone.RemoveRequest(fakephone.Activation{Host: host, UserID: userID}, f.now()))
+		wantStatus(t, name, f.serve(r), http.StatusNotFound, `{"error":"not_found"}`)
+	}
+	f.wantEnrolled(a, phone)
+}
+
 // TestRemoveNeedsTheDevicesSignature: only the device_key's signature over
-// this endpoint removes an enrollment. Nothing else does.
+// this endpoint removes an enrollment. Nothing else does, and every refusal
+// is 401, never the 404 that tells the app its enrollment is gone.
 func TestRemoveNeedsTheDevicesSignature(t *testing.T) {
 	f := newFixture(t)
 	a, phone := f.enrolledPhone("alice")
@@ -118,14 +135,14 @@ func TestRemoveNeedsTheDevicesSignature(t *testing.T) {
 	bogus := f.remove(a, phone)
 	bogus.Header.Set("Authorization", "Frict-P256 "+a.UserID+":"+strconv.FormatInt(f.now().Unix(), 10)+":MEUCIQ")
 	for name, r := range map[string]*http.Request{
-		"unsigned":               unsigned,
-		"bogus signature":        bogus,
-		"another phone's key":    signedBy(thief, false),
-		"the approval_key":       signedBy(phone, true),
-		"signed for pending":     signedForPath(t, phone, a, fakephone.RemovePath, fakephone.PendingPath, []byte("{}"), f.now()),
-		"signed for fid":         signedForPath(t, phone, a, fakephone.RemovePath, fakephone.FIDPath, []byte("{}"), f.now()),
-		"stale":                  must[*http.Request](t)(phone.RemoveRequest(a, f.now().Add(-6*time.Minute))),
-		"for an unenrolled user": must[*http.Request](t)(phone.RemoveRequest(fakephone.Activation{Host: host, UserID: f.enroll("bob").UserID}, f.now())),
+		"unsigned":            unsigned,
+		"bogus signature":     bogus,
+		"another phone's key": signedBy(thief, false),
+		"the approval_key":    signedBy(phone, true),
+		"signed for pending":  signedForPath(t, phone, a, fakephone.RemovePath, fakephone.PendingPath, []byte("{}"), f.now()),
+		"signed for fid":      signedForPath(t, phone, a, fakephone.RemovePath, fakephone.FIDPath, []byte("{}"), f.now()),
+		"stale":               must[*http.Request](t)(phone.RemoveRequest(a, f.now().Add(-6*time.Minute))),
+		"from the future":     must[*http.Request](t)(phone.RemoveRequest(a, f.now().Add(6*time.Minute))),
 	} {
 		wantStatus(t, name, f.serve(r), http.StatusUnauthorized, `{"error":"unauthorized"}`)
 	}

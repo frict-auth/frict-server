@@ -212,7 +212,7 @@ func decodeID(s string) ([]byte, bool) {
 // deviceSigned is deviceVerified, then records the app version the request
 // carries and requires it to be at least the minimum.
 func (s *Server) deviceSigned(w http.ResponseWriter, r *http.Request, keyOf func(store.Device) []byte) (userID string, body []byte, ok bool) {
-	userID, body, dev, ok := s.deviceVerified(w, r, keyOf)
+	userID, body, dev, ok := s.deviceVerified(w, r, keyOf, unauthorized)
 	if !ok {
 		return "", nil, false
 	}
@@ -232,8 +232,9 @@ func (s *Server) deviceSigned(w http.ResponseWriter, r *http.Request, keyOf func
 
 // deviceVerified reads a device request's body and verifies its signature
 // against the header user's stored key that keyOf picks. On failure it has
-// already answered the request.
-func (s *Server) deviceVerified(w http.ResponseWriter, r *http.Request, keyOf func(store.Device) []byte) (userID string, body []byte, dev store.Device, ok bool) {
+// already answered the request: unknownDevice when the header user has no
+// enrolled device, 401 otherwise.
+func (s *Server) deviceVerified(w http.ResponseWriter, r *http.Request, keyOf func(store.Device) []byte, unknownDevice deviceError) (userID string, body []byte, dev store.Device, ok bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		s.security(r, evDeviceRequest, "unreadable_body", devicesig.ClaimedUserID(r.Header.Get("Authorization")))
@@ -251,11 +252,25 @@ func (s *Server) deviceVerified(w http.ResponseWriter, r *http.Request, keyOf fu
 	if err != nil {
 		event, reason := deviceRejection(err)
 		s.security(r, event, reason, devicesig.ClaimedUserID(r.Header.Get("Authorization")))
-		deviceFail(w, http.StatusUnauthorized, "unauthorized")
+		answer := unauthorized
+		if errors.Is(err, store.ErrNoDevice) {
+			answer = unknownDevice
+		}
+		deviceFail(w, answer.status, answer.code)
 		return "", nil, dev, false
 	}
 	return userID, body, dev, true
 }
+
+type deviceError struct {
+	status int
+	code   string
+}
+
+var (
+	unauthorized = deviceError{http.StatusUnauthorized, "unauthorized"}
+	notFound     = deviceError{http.StatusNotFound, "not_found"}
+)
 
 func deviceKey(d store.Device) []byte   { return d.DeviceKey }
 func approvalKey(d store.Device) []byte { return d.ApprovalKey }

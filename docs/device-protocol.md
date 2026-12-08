@@ -109,7 +109,8 @@ The server, in this order:
 
 Outside enroll, the key is the header user's stored `approval_key` for
 `/device/v1/answer` and `device_key` otherwise. Any failure is answered `401`,
-without saying which part failed.
+without saying which part failed. The one exception: `remove` for a user
+with no enrolled device is `404` (`remove` below).
 
 ### Replay
 
@@ -121,7 +122,7 @@ captured request (a proxy log, a debug dump) is worth:
   Single use is what stops this, not the time window, which outlasts the
   challenge's 60–120 s expiry.
 - **Enroll** carries a single-use activation code.
-- **Removal** replayed finds the enrollment gone and gets `401`. A captured
+- **Removal** replayed finds the enrollment gone and gets `404`. A captured
   poll has the same `{}` body as a removal; the signed `path` keeps it from
   being replayed as one.
 - **Fetch and poll** are reads; a replay within 5 minutes returns what the
@@ -178,7 +179,7 @@ All under `https://<api host>/device/v1/`. Responses are JSON. Errors are
 | Status | `error` | When |
 |---|---|---|
 | 400 | `bad_request` | The body doesn't parse, has unknown or missing fields, or a value outside those listed below. |
-| 401 | `unauthorized` | Any verification failure, including a user with no enrolled device (never enrolled or removed). |
+| 401 | `unauthorized` | Any verification failure, including a user with no enrolled device (never enrolled or removed), except on `remove`. |
 | 404 | `not_found` | See each endpoint. |
 | 409 | `not_pending` | `answer` only. |
 | 426 | `app_update_required` | The app is older than the server's minimum (App version); the body also carries `min_version`. Never from `remove`. |
@@ -413,11 +414,19 @@ removing still gets that answer.
 The user ID is not reused: enrolling again goes through Authentik's setup
 stage, which creates a new user.
 
-A second removal, or any removal after the enrollment is gone, gets
-`401 {"error": "unauthorized"}`: with the stored key deleted, the server
-can't tell the device from anyone else. The app treats `401` from `remove`
-as already removed. (`401` also means a clock more than 5 minutes off, as on
-every endpoint.) A body other than `{}` gets `400`.
+A well-formed removal within the 5-minute window for a user ID with no
+enrolled device (never enrolled, or already removed) gets
+`404 {"error": "not_found"}`. The server looks the user up before checking
+the signature, since there is no stored key to check it with, so anyone
+can learn whether a user ID is enrolled. User IDs carry at least 128
+random bits (`crypto/rand.Text`), so this tells nothing to someone who
+doesn't already hold one.
+
+Every other failure is `401 {"error": "unauthorized"}`, as on every
+endpoint: a bad header or signature, a signature for another endpoint, a
+clock more than 5 minutes off. The enrollment is untouched. The app treats
+`200` and `404` as removed and retries on `401`. A body other than `{}`
+gets `400`.
 
 ## Push
 

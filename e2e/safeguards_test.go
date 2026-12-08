@@ -47,8 +47,8 @@ func TestRemovedPhoneIsUnknownToAuthentik(t *testing.T) {
 	if status, body := d.remove(); status != http.StatusOK || body != "{}" {
 		t.Fatalf("remove: %d %s, want 200 {}", status, body)
 	}
-	if status, body := d.remove(); status != http.StatusUnauthorized || body != `{"error":"unauthorized"}` {
-		t.Fatalf("second remove: %d %s, want 401 unauthorized", status, body)
+	if status, body := d.remove(); status != http.StatusNotFound || body != `{"error":"not_found"}` {
+		t.Fatalf("second remove: %d %s, want 404 not_found", status, body)
 	}
 
 	login := newBrowser(t)
