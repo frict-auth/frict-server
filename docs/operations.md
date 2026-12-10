@@ -213,6 +213,15 @@ updates, its user can't sign in with Frict
 refuses to start while `FRICT_MIN_APP_VERSION` is set, since it names no
 platform.
 
+## Several phones on one account
+
+Authentik pushes to one Duo device per login, not to all of them: its
+validation stage offers one challenge per device class. Which phone it
+picks isn't defined; in practice it tends to alternate after each approval.
+A lost phone can therefore keep receiving every push for that account.
+Delete it from the user's Duo devices in Authentik, and keep a second
+factor of another type (TOTP or WebAuthn) for that case.
+
 ## Remove stale devices
 
 A phone removed in the app stays listed in Authentik and gets the 400 at
