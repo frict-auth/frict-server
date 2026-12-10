@@ -29,7 +29,8 @@ func settings(t *testing.T, path string) []string {
 func TestTunedSSSDIsDefaultsPlusPinnedLines(t *testing.T) {
 	defaults := settings(t, "sssd/sssd-defaults.conf")
 	tuned := settings(t, "sssd/sssd.conf")
-	want := append(slices.Clone(defaults), "sudo_provider = none", "ldap_opt_timeout = 90")
+	want := append(slices.Clone(defaults), "sudo_provider = none", "ldap_opt_timeout = 90",
+		"filter_users = root, breakglass", "filter_groups = root, breakglass")
 	if !slices.Equal(tuned, want) {
 		t.Fatalf("sssd.conf must be sssd-defaults.conf plus the pinned settings\nwant:  %q\ntuned: %q", want, tuned)
 	}
