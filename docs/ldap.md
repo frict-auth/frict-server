@@ -72,7 +72,10 @@ table.
    *Deny*. Leave the browser flow's validation stage alone.
 4. **Group** `ldap-login` with the users who may log in over LDAP, or an
    existing group of them. Group `ldap-sudo` holds those of them who may
-   also use sudo.
+   also use sudo. Give each of these users the attribute
+   `loginShell: /bin/bash` (user → Edit → Attributes); the outpost sends
+   no shell otherwise, and they log in to `/bin/sh`
+   (`TestSSSDLoginShellFromAttribute`).
 5. **Flow** `ldap-bind`, designation Authentication, Behavior settings →
    Authentication **Require Outpost**. Create Identification Stage
    `ldap-identification` (user fields: Username only) and Password Stage
@@ -156,6 +159,8 @@ set -e
 : "${LDAP_HOST:?}" "${LDAP_BASE_DN:?}"
 read -rsp 'ldap-svc password: ' pw && echo
 [ -n "$pw" ]
+local_users=$(getent -s files passwd | cut -d: -f1 | paste -sd, -)
+local_groups=$(getent -s files group | cut -d: -f1 | paste -sd, -)
 sudo install -d -m 0711 -o root -g root /etc/sssd/conf.d
 sudo install -m 0600 -o root -g root /dev/null /etc/sssd/sssd.conf
 sudo install -m 0600 -o root -g root /dev/null /etc/sssd/conf.d/bind-password.conf
@@ -182,6 +187,8 @@ ldap_group_name = cn
 ldap_default_bind_dn = cn=ldap-svc,ou=users,$LDAP_BASE_DN
 sudo_provider = none
 ldap_opt_timeout = 90
+filter_users = $local_users
+filter_groups = $local_groups
 EOF
 printf '[domain/authentik]\nldap_default_authtok = %s\n' "$pw" | sudo tee /etc/sssd/conf.d/bind-password.conf >/dev/null
 sudo sssctl config-check
@@ -209,7 +216,12 @@ says `no such user`. SSSD 2.12 doesn't start
 | `access_provider = permit` | Authentik decides who may log in: the group bound to application `ldap`. |
 | `ldap_default_bind_dn` | `ldap-svc` searches for users and groups with its password alone (`TestLDAPSvcBindsWithPasswordOnly`). |
 | no `ldap_group_search_base` | Authentik puts each user's primary group (gid = uid) under `ou=virtual-groups`, so restricting groups to `ou=groups` leaves it nameless: `id` prints `cannot find name for group ID` (`TestSSSDNamesPrimaryGroup`). |
+| `filter_users`, `filter_groups` | Every local user and group at setup. `passwd: files sss` resolves a name locally first, so an Authentik user sharing a local account's name would log in as that account, sudo included, with the Authentik password (`TestSSSDLocalNameRefused`). |
 | `sudo_provider = none` | Sudo rules are local files (below). Otherwise SSSD queries the outpost, which has no sudo schema, for `sudoRole` every 15 minutes. |
+
+**Rule:** a local account or group created after setup goes into
+`filter_users` or `filter_groups`, or its name never exists in Authentik.
+This includes the break-glass account.
 
 **Rule:** no client binds against `ldap-bind` without `ldap_opt_timeout = 90`
 already in its config. Set clients up only from this file.

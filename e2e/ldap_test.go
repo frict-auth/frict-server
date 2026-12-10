@@ -34,7 +34,12 @@ var ldapUsers = []string{
 	"ldap-bob",     // PAM via default SSSD
 	"ldap-carol",   // PAM via tuned SSSD
 	"ldap-mallory", // denied: LDAP bind and PAM via tuned SSSD
+	localName,      // shares its name with a local account on the SSSD clients
 }
+
+// localName is a local account in the sudo group on the SSSD clients
+// (sssd/Dockerfile) and also an enrolled Authentik user.
+const localName = "breakglass"
 
 // ldapNoDevice may log in over LDAP but has no Frict device.
 const ldapNoDevice = "ldap-dave"
@@ -170,7 +175,9 @@ func setupLDAP(stage func(string, map[string]any) (string, error), browserFlow, 
 
 	var members []int
 	for _, username := range append([]string{ldapNoDevice}, ldapUsers...) {
-		pk, err := newUser(map[string]any{"username": username, "name": username}, env.userPass)
+		pk, err := newUser(map[string]any{
+			"username": username, "name": username, "attributes": map[string]any{"loginShell": "/bin/bash"},
+		}, env.userPass)
 		if err != nil {
 			return err
 		}
@@ -628,4 +635,38 @@ func TestLDAPBindFlowRefusesBrowser(t *testing.T) {
 		t.Errorf("ldap-bind produced a browser session for %q", who)
 	}
 	b.expect(c, "ak-stage-access-denied")
+}
+
+// TestSSSDLoginShellFromAttribute: the outpost passes the user attribute
+// loginShell through; without it SSSD leaves the shell empty (/bin/sh).
+func TestSSSDLoginShellFromAttribute(t *testing.T) {
+	const user = "ldap-alice"
+	requireNSS(t, sssdTuned, user)
+	r := inContainer(sssdTuned, "", "getent", "-s", "sss", "passwd", user)
+	t.Logf("getent -s sss passwd %s: exit %d\n%s", user, r.exit, r.out)
+	if r.exit != 0 || !strings.HasSuffix(strings.TrimSpace(r.out), ":/bin/bash") {
+		t.Fatalf("%s's shell via SSSD is not /bin/bash: exit %d\n%s", user, r.exit, r.out)
+	}
+}
+
+// TestSSSDLocalNameRefused: an Authentik user named like a local account
+// must not log in as that account with the LDAP password, nor get a push.
+// sssd.conf's filter_users keeps pam_sss from accepting the name.
+func TestSSSDLocalNameRefused(t *testing.T) {
+	local := inContainer(sssdTuned, "", "id", localName)
+	t.Logf("id %s: exit %d\n%s", localName, local.exit, local.out)
+	if local.exit != 0 || !strings.Contains(local.out, "(sudo)") {
+		t.Fatalf("%s is not a local sudo account on %s: exit %d\n%s", localName, sssdTuned, local.exit, local.out)
+	}
+	answerPushes(t, localName, "approve", "")
+	start := time.Now()
+	r := inContainer(sssdTuned, env.userPass+"\n", "pamtester", "-v", "frict-test", localName, "authenticate")
+	n := pushesSince(t, localName, start)
+	t.Logf("pam auth (%s) as %s with the LDAP password: exit %d after %s, %d pushes\n%s", sssdTuned, localName, r.exit, r.elapsed.Round(time.Millisecond), n, r.out)
+	if r.exit == 0 {
+		t.Fatalf("the LDAP password authenticated local account %s", localName)
+	}
+	if n != 0 {
+		t.Fatalf("frict-server created %d challenges for %s, want 0", n, localName)
+	}
 }

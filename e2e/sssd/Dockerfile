@@ -4,6 +4,7 @@ RUN apt-get update \
       sssd-ldap libpam-sss libnss-sss pamtester ldap-utils ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 RUN sed -i -E 's/^(passwd|group):(.*)$/\1:\2 sss/' /etc/nsswitch.conf \
+ && useradd -m -G sudo breakglass \
  && printf 'auth required pam_sss.so\naccount required pam_permit.so\n' > /etc/pam.d/frict-test
 COPY entrypoint.sh /entrypoint.sh
 ENTRYPOINT ["/entrypoint.sh"]
