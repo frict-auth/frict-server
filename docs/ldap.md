@@ -75,7 +75,9 @@ table.
    also use sudo. Give each of these users the attribute
    `loginShell: /bin/bash` (user → Edit → Attributes); the outpost sends
    no shell otherwise, and they log in to `/bin/sh`
-   (`TestSSSDLoginShellFromAttribute`).
+   (`TestSSSDLoginShellFromAttribute`). Any shell works, such as
+   `/usr/bin/zsh`, if it is installed on every client the user logs in to;
+   a missing shell fails the login.
 5. **Flow** `ldap-bind`, designation Authentication, Behavior settings →
    Authentication **Require Outpost**. Create Identification Stage
    `ldap-identification` (user fields: Username only) and Password Stage
