@@ -1,6 +1,6 @@
 module github.com/frict-auth/frict-server
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/boombuler/barcode v1.1.1
