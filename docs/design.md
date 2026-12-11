@@ -98,6 +98,8 @@ with the stage's client secret, which frict-server verifies:
 | `POST /auth/v2/enroll_status` | Duo setup stage | Reports whether a phone used the code |
 | `POST /auth/v2/auth` | Validation stage | Pushes and blocks until the phone answers or the challenge expires |
 
+These are the only Duo endpoints: any other Auth API call (`preauth`, `ping`,
+`check`, `auth_status`) gets a 404, and factors other than `push` or `auto` are refused.
 The Duo Admin API is not implemented; leave the stage's admin keys blank.
 `async=1` is refused. Authentik's LDAP outpost runs a validation stage in
 its bind flow, so Linux logins through SSSD wait for the same push
