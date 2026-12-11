@@ -70,10 +70,9 @@ if [[ ! -s $home/.ssh/authorized_keys ]]; then
 fi
 cat <<MSG
 
-On your workstation, save this server's name and host key for the deploy job:
-
-gh variable set DEPLOY_HOST --repo frict-auth/frict-server --env production --body '$host'
-printf '%s\n' '$host $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)' | gh secret set DEPLOY_KNOWN_HOSTS --repo frict-auth/frict-server --env production
+For deploys over SSH, this server's name and its known_hosts line:
+DEPLOY_HOST: $host
+DEPLOY_KNOWN_HOSTS: $host $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)
 
 Authentik's Duo stage: API hostname $(sed -n 's/^FRICT_API_HOSTNAME=//p' "$env"), client ID $(sed -n 's/^FRICT_CLIENT_ID=//p' "$env"),
 client secret: sudo cat $secret

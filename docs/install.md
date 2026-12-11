@@ -44,8 +44,8 @@ dir=$(mktemp -d)
 trap 'rm -rf "${dir:?}"' EXIT
 cd "$dir"
 curl -fsSLo install.sh -H 'Accept: application/vnd.github.raw+json' \
-  https://api.github.com/repos/frict-auth/frict-server/git/blobs/73bb2d902a1ed2d344ab2e67e3171222b29a212f
-echo '6a21e99f0d3a8cccc58c4c319be4e5f9019dde885f31256ec1bcf6abebcc8773  install.sh' | sha256sum --check --strict
+  https://api.github.com/repos/frict-auth/frict-server/git/blobs/fb0bcdfa3f49c7a6cca2539d1ee98169989b0ace
+echo '10e36aa0f25e57086ce1ae66e264be878a9395637f5737f1499aac89bcfab7fc  install.sh' | sha256sum --check --strict
 sudo bash install.sh "$host" "${key-}"
 )
 ```
@@ -58,8 +58,9 @@ and its sudoers rule, and `/srv/frict`. It creates `frict.env` and the Duo
 client secret only when missing, and keeps the data and the installed key.
 Run it again whenever `deploy/` changes, with the same `host`.
 
-It prints the Duo stage values and two `gh` commands for [GitHub
-deploys](#github-deploys-workstation); a fork substitutes its repository.
+It prints the Duo stage values and, for [GitHub
+deploys](#github-deploys-workstation), `DEPLOY_HOST` and
+`DEPLOY_KNOWN_HOSTS`.
 
 Check the deploy user's groups and sudo rights:
 
@@ -132,9 +133,14 @@ image inputs (`Dockerfile`, `go.mod`/`go.sum`, `cmd/`, `internal/`);
 changes under `deploy/` ship by re-running the installer. It publishes the
 image, waits for the approver, then sends the digest over SSH to
 `frict-deploy`. Set up `production` before it first runs; GitHub creates
-a missing environment unprotected. A fork uses its repository wherever
-blocks name `frict-auth/frict-server`, and its package in `IMAGE`
-(`deploy.yml`) and `image` (`deploy/frict-deploy`).
+a missing environment unprotected. A fork also sets its package in
+`IMAGE` (`deploy.yml`) and `image` (`deploy/frict-deploy`).
+
+The blocks act on `repo`, the repository that deploys:
+
+```bash
+read -rp 'Repository (OWNER/REPO): ' repo
+```
 
 As a repository admin logged in to `gh`, with `approver` set to the GitHub
 login of the one person who approves deploys:
@@ -143,14 +149,14 @@ login of the one person who approves deploys:
 (
 set -e
 id=$(gh api "users/${approver:?GitHub login of the approver}" --jq .id)
-repo=repos/frict-auth/frict-server/environments/production
-gh api --method PUT "$repo" --input - <<JSON
+env=repos/${repo:?OWNER/REPO}/environments/production
+gh api --method PUT "$env" --input - <<JSON
 {"prevent_self_review": false,
  "reviewers": [{"type": "User", "id": $id}],
  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
 JSON
-gh api "$repo/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx main ||
-  gh api --method POST "$repo/deployment-branch-policies" -f name=main -f type=branch
+gh api "$env/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx main ||
+  gh api --method POST "$env/deployment-branch-policies" -f name=main -f type=branch
 )
 ```
 
@@ -160,9 +166,11 @@ bypass configured protection rules** (no API for it), then check:
 
 ```bash
 (
-gh api repos/frict-auth/frict-server/environments/production \
+set -e
+env=repos/${repo:?OWNER/REPO}/environments/production
+gh api "$env" \
   --jq '{can_admins_bypass, rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]?.reviewer.login]}], deployment_branch_policy}'
-gh api repos/frict-auth/frict-server/environments/production/deployment-branch-policies --jq '.branch_policies[] | {name, type}'
+gh api "$env/deployment-branch-policies" --jq '.branch_policies[] | {name, type}'
 )
 ```
 
@@ -174,18 +182,29 @@ On your workstation, make the deploy key:
 ```bash
 (
 set -e
+: "${repo:?OWNER/REPO}"
 dir=$(mktemp -d)
 trap 'rm -rf "${dir:?}"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C frict-deploy -f "$dir/key"
-gh secret set DEPLOY_SSH_KEY --repo frict-auth/frict-server --env production < "$dir/key"
+gh secret set DEPLOY_SSH_KEY --repo "$repo" --env production < "$dir/key"
 cat "$dir/key.pub"
 )
 ```
 
 Run [step 1](#1-install-frict-server-frict-host) again with `key` set to
-the printed line, then the two `gh` commands it prints: variable
-`DEPLOY_HOST` (the SSH target) and secret `DEPLOY_KNOWN_HOSTS` (the Frict
-host's key). To change the key, repeat both.
+the printed line. Set `deploy_host` and `known_hosts` to the values it
+prints after `DEPLOY_HOST:` (the SSH target) and `DEPLOY_KNOWN_HOSTS:`
+(the Frict host's key), then save them:
+
+```bash
+(
+set -e
+gh variable set DEPLOY_HOST --repo "${repo:?OWNER/REPO}" --env production --body "${deploy_host:?DEPLOY_HOST value}"
+printf '%s\n' "${known_hosts:?DEPLOY_KNOWN_HOSTS value}" | gh secret set DEPLOY_KNOWN_HOSTS --repo "$repo" --env production
+)
+```
+
+To change the deploy key, make a new one and run step 1 again with it.
 
 The Frict host pulls anonymously, so a fork's package must be public
 (package settings → Change visibility); until then deploys end
