@@ -6,10 +6,12 @@ When someone signs in, their phone shows the request (username, IP address,
 site) and they approve or deny it with their fingerprint, face or screen
 lock. Firebase Cloud Messaging wakes the phone, carrying only random IDs.
 
-Any Auth API client that lets you set the API hostname can point at it
-instead of Duo. [Authentik](https://goauthentik.io)'s built-in Duo stage is
-the one we develop against, and it's drop-in: set the stage's API hostname
-and leave Authentik otherwise unchanged. Phones enroll with the Frict app
+Frict is designed as a stand-in for Duo's service behind
+[Authentik](https://goauthentik.io)'s built-in Duo stage: set the stage's API
+hostname and leave Authentik otherwise unchanged. It could in theory work with
+other Duo Auth API clients, subject to some limitations; details are in
+[Design and limits](https://github.com/frict-auth/frict-server/blob/main/docs/design.md#how-it-plugs-into-authentik).
+Phones enroll with the Frict app
 (not Duo Mobile) by scanning the QR code the client shows, and Linux password
 logins (console, SSH and sudo) through Authentik's LDAP outpost and SSSD wait
 for the same push. The name comes from the Greek φρυκτός (*phryktós*), a
