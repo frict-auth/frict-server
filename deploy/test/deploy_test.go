@@ -39,6 +39,8 @@ const (
 	// host is the API hostname the installer is given and the deployment
 	// server's name on the test network.
 	host = "frict.example.org"
+	// repo is the repository docs/install.md's GitHub deploy blocks are run for.
+	repo = "example-owner/frict-fork"
 )
 
 // run executes a host command and returns its combined output and whether it
@@ -293,9 +295,9 @@ func writeCerts(t *testing.T, dir string) {
 // `gh variable set NAME --body VALUE` keep the value in /root/NAME.
 const ghShim = `#!/bin/sh
 umask 077
-if [ "$1 $2" = "secret set" ] && [ "$4 $5 $6 $7" = "--repo frict-auth/frict-server --env production" ] && [ $# = 7 ]; then
+if [ "$1 $2" = "secret set" ] && [ "$4 $5 $6 $7" = "--repo example-owner/frict-fork --env production" ] && [ $# = 7 ]; then
   cat > "/root/$3"
-elif [ "$1 $2" = "variable set" ] && [ "$4 $5 $6 $7 $8" = "--repo frict-auth/frict-server --env production --body" ] && [ $# = 9 ]; then
+elif [ "$1 $2" = "variable set" ] && [ "$4 $5 $6 $7 $8" = "--repo example-owner/frict-fork --env production --body" ] && [ $# = 9 ]; then
   printf '%s' "$9" > "/root/$3"
 else
   echo "unexpected: gh $*" >&2; exit 1
@@ -415,7 +417,7 @@ func up(t *testing.T) *stack {
 	src, _ := installer(t)
 	s.serve(t, src)
 
-	out := s.workstation(t, docBlock(t, installDoc, "On your workstation, make the deploy key:"))
+	out := s.workstation(t, "repo='"+repo+"'\n"+docBlock(t, installDoc, "On your workstation, make the deploy key:"))
 	pub := regexp.MustCompile(`(?m)^ssh-ed25519 \S+ frict-deploy$`).FindString(out)
 	if pub == "" || strings.Contains(out, "PRIVATE KEY") {
 		t.Fatalf("the deploy key block printed %q, want the public key line and no private key", out)
@@ -426,13 +428,24 @@ func up(t *testing.T) *stack {
 
 	s.server(t, `for i in $(seq 60); do docker version >/dev/null 2>&1 && break; sleep 0.5; done; docker version >/dev/null`)
 	s.installOut = s.mustInstall(t, pub)
-	for _, re := range []string{`(?m)^gh variable set DEPLOY_HOST .*$`, `(?m)^printf .* \| gh secret set DEPLOY_KNOWN_HOSTS .*$`} {
-		cmd := regexp.MustCompile(re).FindString(s.installOut)
-		if cmd == "" {
-			t.Fatalf("the installer printed no command matching %s:\n%s", re, s.installOut)
+	for _, bad := range []string{"gh ", "frict-auth/"} {
+		if strings.Contains(s.installOut, bad) {
+			t.Fatalf("the installer printed %q, want only values:\n%s", bad, s.installOut)
 		}
-		s.workstation(t, cmd)
 	}
+	var vars string
+	for name, v := range map[string]string{"DEPLOY_HOST": "deploy_host", "DEPLOY_KNOWN_HOSTS": "known_hosts"} {
+		m := regexp.MustCompile(`(?m)^` + name + `: (.+)$`).FindStringSubmatch(s.installOut)
+		if m == nil {
+			t.Fatalf("the installer printed no %s line:\n%s", name, s.installOut)
+		}
+		vars += v + "='" + m[1] + "'\n"
+	}
+	save := docBlock(t, installDoc, "(the Frict host's key), then save them:")
+	if out, ok := run(t, vars+save, s.env, "docker", "compose", "exec", "-T", "client", "bash", "-s"); ok || !strings.Contains(out, "OWNER/REPO") {
+		t.Fatalf("the save block without repo: ok=%v %q, want it to stop asking for OWNER/REPO", ok, out)
+	}
+	s.workstation(t, "repo='"+repo+"'\n"+vars+save)
 	s.key = s.workstation(t, "cat /root/DEPLOY_SSH_KEY")
 	s.hosts = s.workstation(t, "cat /root/DEPLOY_KNOWN_HOSTS")
 	s.deployTo = s.workstation(t, "cat /root/DEPLOY_HOST")
