@@ -61,7 +61,7 @@ Google and Apple receive, and how deletion works.
 
 **Open questions.**
 
-1. Where tenant secrets live: one root-only file per tenant, as today's single
+1. Where tenant secrets live: one owner-read-only file per tenant, as today's single
    secret, or in the database.
 2. Revoking: block only, or also delete the tenant's data, and after how long.
    Rotating: immediate, or a grace period while the tenant updates Authentik.
