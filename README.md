@@ -35,6 +35,7 @@ This repository is the server. The apps are
 - [docs/ldap.md](docs/ldap.md): Linux logins through Authentik's LDAP outpost and SSSD.
 - [docs/design.md](docs/design.md): architecture, safeguards, limits.
 - [docs/device-protocol.md](docs/device-protocol.md): the API between app and server.
+- [docs/roadmap.md](docs/roadmap.md): proposals not yet built, such as a hosted multi-tenant server.
 
 ## Build and test
 
